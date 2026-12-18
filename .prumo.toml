@@ -1,0 +1,23 @@
+package = "prumo"
+pure = ["contextlib", "fnmatch", "os", "pathlib", "re", "sys", "tomllib", "urllib.parse"]
+language = "python"
+rules = ["R01", "R02", "R03", "R06", "R16", "R18"]
+
+[owners]
+"signal" = "__main__"
+"subprocess" = "__main__"
+
+[imports]
+"__init__" = []
+"__main__" = ["init"]
+"init" = []
+
+[restricted]
+"os.system" = []
+"os.fork" = []
+"os.popen" = []
+"os.exec*" = []
+"os.spawn*" = []
+
+[exceptions]
+R08 = "prumo describes the agent files to define R08 and R09."

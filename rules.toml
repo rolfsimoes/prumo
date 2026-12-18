@@ -1,0 +1,220 @@
+[[rule]]
+id = "R01"
+title = "One owner per dependency (ports and adapters)"
+concept = "Ports and adapters"
+mandatory = false
+files = [
+    "files.py",
+    "architecture.py",
+    "test_r01_owners.py",
+]
+languages = [
+    "python",
+    "bash",
+    "r",
+]
+
+[[rule]]
+id = "R02"
+title = "Information hiding"
+concept = "Information hiding"
+mandatory = false
+files = [
+    "files.py",
+    "architecture.py",
+    "test_r02_private_names.py",
+]
+languages = [
+    "python",
+    "bash",
+    "r",
+]
+
+[[rule]]
+id = "R03"
+title = "Acyclic dependencies"
+concept = "Acyclic dependencies principle"
+mandatory = false
+files = [
+    "files.py",
+    "architecture.py",
+    "test_r03_imports.py",
+]
+languages = [
+    "python",
+    "r",
+]
+
+[[rule]]
+id = "R04"
+title = "Single source of truth"
+concept = "DRY"
+mandatory = false
+
+[[rule]]
+id = "R05"
+title = "Entry point only dispatches"
+concept = "Single responsibility principle"
+mandatory = false
+
+[[rule]]
+id = "R06"
+title = "Restricted calls stay with their owner"
+concept = "Ports and adapters"
+mandatory = false
+files = [
+    "files.py",
+    "architecture.py",
+    "test_r06_restricted.py",
+]
+languages = [
+    "python",
+]
+
+[[rule]]
+id = "R07"
+title = "No site data"
+concept = "Separation of code and site data"
+mandatory = true
+files = [
+    "files.py",
+    "test_r07_no_site_data.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]
+release = [
+    "test_r07_no_site_data.py",
+]
+
+[[rule]]
+id = "R08"
+title = "Self-contained"
+concept = "Self-contained package"
+mandatory = true
+skips_when_excepted = true
+files = [
+    "files.py",
+    "test_r08_self_contained.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]
+release = [
+    "test_r08_self_contained.py",
+]
+
+[[rule]]
+id = "R09"
+title = "Agent files only at the root"
+concept = "One place for agent files"
+mandatory = false
+
+[[rule]]
+id = "R10"
+title = "Lint and format in the suite"
+concept = "Consistent style"
+mandatory = true
+files = [
+    "files.py",
+    "test_r10_lint.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]
+release = [
+    "test_r10_lint.py",
+]
+
+[[rule]]
+id = "R11"
+title = "The package ships only the product"
+concept = "Clean distribution"
+mandatory = false
+
+[[rule]]
+id = "R12"
+title = "Each check failure names its id"
+concept = "Traceable checks"
+mandatory = false
+
+[[rule]]
+id = "R13"
+title = "Docs links resolve"
+concept = "Living documentation"
+mandatory = false
+
+[[rule]]
+id = "R14"
+title = "Mutation tests"
+concept = "Test adequacy"
+mandatory = false
+
+[[rule]]
+id = "R15"
+title = "Release check contract (check.yml)"
+concept = "Release gate"
+mandatory = true
+files = [
+    "files.py",
+    "test_r15_release_tag.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]
+release = [
+    "test_r15_release_tag.py",
+]
+
+[[rule]]
+id = "R16"
+title = "Semantic versioning"
+concept = "Semantic versioning"
+mandatory = false
+files = [
+    "files.py",
+    "test_r16_semver.py",
+    "test_r16_version_step.py",
+]
+languages = [
+    "python",
+]
+release = [
+    "test_r16_semver.py",
+]
+
+[[rule]]
+id = "R17"
+title = "llms.txt follows the llms.txt format"
+concept = "Agent-readable map"
+mandatory = false
+checker = true
+
+[[rule]]
+id = "R18"
+title = "Private tests"
+concept = "Testing what the mirror leaves out"
+mandatory = false
+files = [
+    "files.py",
+    "test_r18_claude_md.py",
+    "test_r18_llms_covers_code.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]

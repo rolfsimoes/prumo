@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Builds and checks the package, then runs its private tests. Run it before each push.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+root="$PWD"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+(cd "$work" && R CMD build "$root")
+(cd "$work" && R CMD check --no-manual ./*.tar.gz)
+
+for test in .prumo/tests/test_*.R; do
+  [ -e "$test" ] || continue
+  Rscript "$test"
+done

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Runs the tests of the repo, then its private tests. Run it before each push.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+python3 -m pip install -q ".[test]"
+python3 -m pytest -q tests
+
+if compgen -G ".prumo/tests/test_*.py" >/dev/null; then
+  python3 -m pytest -q .prumo/tests
+fi

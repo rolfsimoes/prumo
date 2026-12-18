@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 900 260" role="img" style="max-width: 900px; font-family: 'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif; font-size: 16px; fill: #1f2328;">
+  <title>How prumo checks a pull request</title>
+  <desc>Your repo holds a .prumo.toml. A pull request runs the prumo check, with rules from prumo chosen by tag. If the check passes, you review the pull request. If it fails, the check shows the line that broke the rule.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#0969da"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#1a7f37"/></marker>
+    <marker id="k" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6e7781"/></marker>
+  </defs>
+  <rect x="1" y="1" width="898" height="258" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="24" y="70" width="180" height="120" fill="#ffffff" stroke="#0969da" stroke-width="1"/>
+  <text x="114" y="108" text-anchor="middle" font-weight="bold">Your repo</text>
+  <text x="114" y="134" text-anchor="middle">with .prumo.toml</text>
+  <text x="114" y="158" text-anchor="middle">and the code</text>
+  <line x1="204" y1="130" x2="264" y2="130" stroke="#0969da" stroke-width="2" marker-end="url(#a)"/>
+  <text x="234" y="118" text-anchor="middle" font-size="13">pull request</text>
+  <rect x="268" y="40" width="250" height="180" fill="#e9f3ff" stroke="#e9f3ff"/>
+  <text x="393" y="68" text-anchor="middle" font-weight="bold">prumo check</text>
+  <rect x="288" y="86" width="210" height="64" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="393" y="114" text-anchor="middle">rules from prumo,</text>
+  <text x="393" y="136" text-anchor="middle">chosen by tag</text>
+  <text x="393" y="186" text-anchor="middle" font-size="13">reads the rules in .prumo.toml</text>
+  <line x1="518" y1="100" x2="598" y2="76" stroke="#1a7f37" stroke-width="2" marker-end="url(#g)"/>
+  <text x="560" y="74" text-anchor="middle" font-size="13">pass</text>
+  <line x1="518" y1="160" x2="598" y2="184" stroke="#6e7781" stroke-width="2" stroke-dasharray="3 4" marker-end="url(#k)"/>
+  <text x="560" y="196" text-anchor="middle" font-size="13">fail</text>
+  <rect x="602" y="40" width="274" height="72" fill="#eaf7ee" stroke="#1a7f37" stroke-dasharray="5 5"/>
+  <text x="739" y="70" text-anchor="middle" font-weight="bold">You review</text>
+  <text x="739" y="94" text-anchor="middle">and accept the change</text>
+  <rect x="602" y="148" width="274" height="72" fill="#ffffff" stroke="#6e7781"/>
+  <text x="739" y="178" text-anchor="middle" font-weight="bold">The line that broke</text>
+  <text x="739" y="202" text-anchor="middle">the rule is shown</text>
+</svg>
