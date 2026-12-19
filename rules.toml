@@ -218,3 +218,22 @@ languages = [
     "javascript",
     "r",
 ]
+
+[[rule]]
+id = "R19"
+title = "Decisions as rule and reason"
+concept = "Documented rationale"
+mandatory = false
+files = [
+    "files.py",
+    "test_r19_decisions.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]
+release = [
+    "test_r19_decisions.py",
+]

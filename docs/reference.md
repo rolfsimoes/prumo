@@ -12,7 +12,7 @@ The declaration, `.prumo.toml`, is public, and the public mirror keeps it. The m
 
 ## Parts
 
-- `RULES.md`: the catalog. Rules `R01` to `R18`, each with a concept, a testable rule, the reason, the check files and the source. Some rules are mandatory.
+- `RULES.md`: the catalog. Rules `R01` to `R19`, each with a concept, a testable rule, the reason, the check files and the source. Some rules are mandatory.
 - `rules.toml`: the rules in a form the checker reads. For each rule: the concept, the mandatory flag, `files` (the files of each rule, in `references/`), `languages` (the languages its check runs for) and `release` (the files that also run on a release). A rule with `checker = true` is checked by `prumo/__main__.py` itself and has no reference files (R17 today). R08 has `skips_when_excepted = true`.
 - `references/`: the reference files. Each rule has one pytest file, `test_rNN_*.py`, and there are two helpers: `files.py` (the repo top, the one reader of `.prumo.toml`, the language and the file list) and `architecture.py` (the reader of the tables of `.prumo.toml`). Each rule has one implementation for every language. The part that depends on the language branches on `language` in `.prumo.toml`. prumo runs the files on a repo, with the top of the repo given as `PRUMO_ROOT`. Its own suite runs them too. See [Adopt prumo](adopt.md).
 - `check/action.yml`: the composite action that repos call by tag, `rolfsimoes/prumo/check@vX.Y.Z`. It runs `python3 -m prumo check`. `release: true` selects the release scope.

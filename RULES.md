@@ -1,6 +1,6 @@
 # Rules
 
-This file is the catalog of prumo. Each rule has an id, `R01` to `R18`. An id never changes meaning. A rule that is dropped keeps its id.
+This file is the catalog of prumo. Each rule has an id, `R01` to `R19`. An id never changes meaning. A rule that is dropped keeps its id.
 
 A rule is mandatory when it says `Mandatory: yes`. Every repo must adopt a mandatory rule. A repo may leave one out only by an exception in its `.prumo.toml`, with a reason.
 
@@ -167,4 +167,12 @@ Concept: Testing what the mirror leaves out
 Rule: A repo keeps its own tests about the files the public mirror drops in `.prumo/tests/`, and `.prumo/check` runs them. Any file there named `test_rNN_*` (any extension) is a fault; the repo's own private tests use other names.
 Why: The mirror drops the agent files, the fork workflows and `.prumo/`, so the own suite of the package cannot test them. Without this rule they go untested.
 Checked by: references/test_r18_claude_md.py (`CLAUDE.md` holds exactly `@AGENTS.md`, for every language) and references/test_r18_llms_covers_code.py (every .py file of the import packages, except `__init__.py`, is linked in `llms.txt`). The `llms.txt` link check is Python only; for the other languages it is not yet.
-Source: owner decision; bot-flow v11 and v12 leave `.prumo/` and `prumo.yml` out of the mirror.
+Source: bot-flow v11 and v12 leave `.prumo/` and `prumo.yml` out of the mirror.
+
+## R19 Decisions as rule and reason
+
+Concept: Documented rationale
+Rule: A public file says what the rule is and why. It does not say who decided it, asked for it or approved it.
+Why: A reader cannot ask that person, and such a sentence ages. The rule and its reason stay useful. Agents often write it from a chat that the reader never sees.
+Checked by: references/test_r19_decisions.py, with the file list of `references/files.py`. The check runs the same for every language. It looks for a role (owner, maintainer, product owner, project lead) next to a verb or a noun of decision, in both orders, or before a date, and for "as the user" before such a verb. The word for a role alone is no fault, so a module that owns a dependency (R01) is free. It reads the files that the public mirror keeps: the agent files, `.prumo/`, `.github/dependabot.yml` and the workflows of the fork flow are left out. A decision told in other words, or with the name of a person, is not found. A sentence about an approval step of the product itself can match: write it without the role.
+Source: a JavaScript app, check_public

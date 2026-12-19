@@ -1,4 +1,4 @@
-# prumo R01 R02 R03 R06 R07 R08 R10 R15 R16 R18: the repo top, its declaration and its files.
+# prumo R01 R02 R03 R06 R07 R08 R10 R15 R16 R18 R19: the repo top, its declaration and its files.
 """The facts every prumo check shares: the repo top, its declaration and its file list.
 
 ROOT is the repo top: PRUMO_ROOT, or the folder above this file. The declaration is .prumo.toml at

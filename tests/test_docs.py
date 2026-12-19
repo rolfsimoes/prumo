@@ -409,7 +409,7 @@ def test_adopt_doc_says_the_checks_need_a_git_work_tree():
 # --- the references folder and the single adopt section ----------------------------------------
 
 LANGUAGES = ["python", "bash", "javascript", "r"]
-WITH_CHECK = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18"]
+WITH_CHECK = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18", "R19"]
 OLD_PLACE = re.compile(r"\b(python|bash|javascript)/|\br/(?!\w*\.)|test_r\d\d_\w+\.(sh|mjs|R)\b")
 
 
@@ -951,3 +951,21 @@ def test_reference_parts_names_the_init_module_and_command():
     parts = section("docs/reference.md", "Parts")
     assert "`prumo/init.py`" in parts
     assert "python3 -m prumo init" in parts
+
+
+def test_readme_table_lists_r19_in_the_docs_group():
+    rows = [row for row in readme_table_rows()[1:] if any("R19" in cell for cell in row)]
+    assert len(rows) == 1, rows
+    assert rows[0][0] == "Docs"
+    assert catalog_by_id()["R19"]["title"] == "Decisions as rule and reason"
+
+
+def test_the_docs_say_the_catalog_ends_at_r19():
+    for name in ("RULES.md", "docs/reference.md"):
+        assert "`R01` to `R19`" in doc(name), name
+        assert "`R01` to `R18`" not in doc(name), name
+
+
+def test_contributing_names_r19_among_the_rules_prumo_adopts():
+    found = [s for s in sentences(contributing_text()) if "adopts" in s and "R07" in s]
+    assert found and all("R19" in s for s in found), found

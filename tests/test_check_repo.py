@@ -122,7 +122,7 @@ def test_prumo_declaration():
     declared = tomllib.loads((ROOT / ".prumo.toml").read_text())
     assert {"exceptions", "language", "rules"} <= set(declared)
     assert declared["language"] == "python"
-    assert sorted(declared["rules"]) == ["R01", "R02", "R03", "R06", "R16", "R18"]
+    assert sorted(declared["rules"]) == ["R01", "R02", "R03", "R06", "R16", "R18", "R19"]
     assert sorted(declared["exceptions"]) == ["R08"]
     assert all(reason.strip() for reason in declared["exceptions"].values())
     assert "version" not in declared

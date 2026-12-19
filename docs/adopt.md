@@ -27,7 +27,7 @@ R08 = "The docs name the agent files to describe a rule."
 9. To run the checks locally, make a shallow clone of `rolfsimoes/prumo` at the tag the caller uses. From that clone folder, run `python3 -m prumo check <repo>`:
 
 ```bash
-git clone --depth 1 --branch v0.11.0 https://github.com/rolfsimoes/prumo.git
+git clone --depth 1 --branch v0.11.1 https://github.com/rolfsimoes/prumo.git
 cd prumo
 python3 -m prumo check ../my-app
 ```

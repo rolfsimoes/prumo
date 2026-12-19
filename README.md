@@ -11,7 +11,7 @@ An agent writes code fast. prumo writes the shape of your code in one file, `.pr
 ## Start
 
 ```bash
-git clone --depth 1 --branch v0.11.0 https://github.com/rolfsimoes/prumo.git
+git clone --depth 1 --branch v0.11.1 https://github.com/rolfsimoes/prumo.git
 cd prumo
 python3 -m prumo init ../my-app
 ```
@@ -62,7 +62,7 @@ jobs:
   prumo:
     runs-on: ubuntu-latest
     steps:
-      - uses: rolfsimoes/prumo/check@v0.11.0
+      - uses: rolfsimoes/prumo/check@v0.11.1
         with:
           base-sha: ${{ github.event.pull_request.base.sha }}
 ```
@@ -95,11 +95,12 @@ python3 -m prumo check ../my-app
 | Site data | R07 no site data (mandatory) | python, bash, javascript, r |
 | Agent files | R08 self-contained (mandatory) | python, bash, javascript, r |
 | Agent files | R18 private tests | python, bash, javascript, r |
+| Docs | R19 decisions as rule and reason | python, bash, javascript, r |
 | Lint | R10 lint and format in the suite (mandatory) | python, bash, javascript, r |
 | Release | R15 release check (mandatory) | python, bash, javascript, r |
 | Release | R16 semantic versioning | python |
 
-R17 checks that `llms.txt` follows the llms.txt format, for a repo that has one. R18 checks that `CLAUDE.md` holds `@AGENTS.md`, and for Python that the llms.txt covers the code.
+R17 checks that `llms.txt` follows the llms.txt format, for a repo that has one. R18 checks that `CLAUDE.md` holds `@AGENTS.md`, and for Python that the llms.txt covers the code. R19 checks that a public file says the rule and its reason, not who decided.
 
 A mandatory rule can be left out only with an exception and a reason. Each rule has its concept, reason and check in [RULES.md](RULES.md).
 

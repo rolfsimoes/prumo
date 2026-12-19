@@ -11,7 +11,7 @@ from tests.helpers import DECLARATION, MANDATORY, ROOT, version
 REFERENCES = ROOT / "references"
 LANGUAGES = ["python", "bash", "javascript", "r"]
 ALL = LANGUAGES
-# The catalog as the owner decided it: per rule, the reference tests (the helpers `files.py` and
+# The catalog: per rule, the reference tests (the helpers `files.py` and
 # `architecture.py` are checked apart), the languages where the rule has a check, and the files
 # that run on a release.
 TESTS = {
@@ -25,6 +25,7 @@ TESTS = {
     "R15": ["test_r15_release_tag.py"],
     "R16": ["test_r16_semver.py", "test_r16_version_step.py"],
     "R18": ["test_r18_claude_md.py", "test_r18_llms_covers_code.py"],
+    "R19": ["test_r19_decisions.py"],
 }
 RULE_LANGUAGES = {
     "R01": ["python", "bash", "r"],
@@ -37,6 +38,7 @@ RULE_LANGUAGES = {
     "R15": ALL,
     "R16": ["python"],
     "R18": ALL,
+    "R19": ALL,
 }
 RELEASE = {
     "R07": ["test_r07_no_site_data.py"],
@@ -44,9 +46,10 @@ RELEASE = {
     "R10": ["test_r10_lint.py"],
     "R15": ["test_r15_release_tag.py"],
     "R16": ["test_r16_semver.py"],
+    "R19": ["test_r19_decisions.py"],
 }
 HELPERS = {"files.py", "architecture.py"}
-IDS = [f"R{n:02d}" for n in range(1, 19)]
+IDS = [f"R{n:02d}" for n in range(1, 20)]
 TITLES = {
     "R01": "One owner per dependency (ports and adapters)",
     "R02": "Information hiding",
@@ -66,6 +69,7 @@ TITLES = {
     "R16": "Semantic versioning",
     "R17": "llms.txt follows the llms.txt format",
     "R18": "Private tests",
+    "R19": "Decisions as rule and reason",
 }
 FIELDS = ["Concept:", "Rule:", "Why:", "Checked by:", "Source:"]
 # A reference is not a copy: it runs from prumo's own tree, so the first line says what it checks
@@ -104,8 +108,8 @@ def test_version_file_is_gone_and_the_references_folder_holds_the_references():
     assert (REFERENCES / "test_r07_no_site_data.py").is_file()
 
 
-def test_the_version_is_0_11_0_the_first_release():
-    assert pyproject()["project"]["version"] == "0.11.0"
+def test_the_version_is_0_11_1_after_the_first_release():
+    assert pyproject()["project"]["version"] == "0.11.1"
     declared = tomllib.loads((ROOT / DECLARATION).read_text())
     assert "version" not in declared
 
@@ -131,7 +135,7 @@ def test_only_r08_skips_when_excepted():
     )
 
 
-def test_rules_are_r01_to_r18_in_order():
+def test_rules_are_r01_to_r19_in_order():
     assert [r["id"] for r in rules()] == IDS
 
 
@@ -163,6 +167,15 @@ def test_r18_is_optional_private_tests():
     assert rule["files"] == ["files.py", "test_r18_claude_md.py", "test_r18_llms_covers_code.py"]
     assert rule["languages"] == ALL
     assert "release" not in rule
+
+
+def test_r19_is_optional_decisions_as_rule_and_reason():
+    rule = next(r for r in rules() if r["id"] == "R19")
+    assert rule["concept"] == "Documented rationale"
+    assert rule["mandatory"] is False
+    assert rule["files"] == ["files.py", "test_r19_decisions.py"]
+    assert rule["languages"] == ALL
+    assert rule["release"] == ["test_r19_decisions.py"]
 
 
 def test_the_catalog_has_no_adoption_table():
@@ -222,7 +235,7 @@ def test_the_reference_tests_of_each_rule():
 def test_the_helpers_are_listed_by_the_rules_that_use_them():
     listed = listed_files()
     assert set(listed) & HELPERS == HELPERS
-    every = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18"]
+    every = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18", "R19"]
     assert listed["files.py"] == every
     assert listed["architecture.py"] == ["R01", "R02", "R03", "R06"]
 
@@ -250,6 +263,7 @@ def test_references_import_their_helpers_without_a_tests_package():
         ("test_r07_no_site_data.py", "files"),
         ("test_r08_self_contained.py", "files"),
         ("test_r10_lint.py", "files"),
+        ("test_r19_decisions.py", "files"),
         ("test_r01_owners.py", "architecture"),
         ("test_r02_private_names.py", "architecture"),
         ("test_r03_imports.py", "architecture"),
@@ -467,7 +481,7 @@ def test_only_the_release_rules_have_a_release_key():
     assert [r["id"] for r in rules() if "release" in r] == list(RELEASE)
 
 
-def test_the_release_set_is_r07_r08_r10_r15_and_the_semver_file_of_r16():
+def test_the_release_set_is_r07_r08_r10_r15_r16_and_r19():
     found = {r["id"]: r["release"] for r in rules() if "release" in r}
     assert found == RELEASE
 

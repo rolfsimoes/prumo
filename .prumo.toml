@@ -1,7 +1,7 @@
 package = "prumo"
 pure = ["contextlib", "fnmatch", "os", "pathlib", "re", "sys", "tomllib", "urllib.parse"]
 language = "python"
-rules = ["R01", "R02", "R03", "R06", "R16", "R18"]
+rules = ["R01", "R02", "R03", "R06", "R16", "R18", "R19"]
 
 [owners]
 "signal" = "__main__"
