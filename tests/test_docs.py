@@ -1037,3 +1037,23 @@ def test_adopt_doc_explains_layers_with_an_example_and_the_same_layer_fault():
     for layer in layers:
         assert isinstance(layer, list) and layer, layer
         assert all(isinstance(name, str) for name in layer), layer
+
+
+def test_adopt_doc_shows_the_release_step_of_check_yml():
+    blocks = [b for b in fenced_blocks(adopt_text(), "yaml") if "release: true" in b]
+    assert len(blocks) == 1, blocks
+    assert "uses: rolfsimoes/prumo/check@vX.Y.Z" in blocks[0]
+    assert "tag: ${{ inputs.tag }}" in blocks[0]
+    assert "dir: ${{ env.CHECK_DIR }}" in blocks[0]
+    assert "Do not leave `dir` empty" in collapse(adopt_text())
+    assert "no rule is checked in a release" in collapse(adopt_text())
+
+
+def test_the_check_script_of_the_readme_is_the_one_that_init_writes():
+    """The lines of the script of the README, in its order, are lines of the template."""
+    blocks = [b for b in fenced_blocks(doc("README.md"), "bash") if 'cd "$(dirname' in b]
+    assert len(blocks) == 1, blocks
+    shown = [x for x in blocks[0].splitlines() if x.strip() and not x.startswith("#")]
+    wanted = iter((ROOT / "templates" / "check-python").read_text().splitlines())
+    assert "unset CDPATH" in shown
+    assert all(line in wanted for line in shown), shown

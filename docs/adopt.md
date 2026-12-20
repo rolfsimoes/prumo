@@ -13,7 +13,16 @@ uses: rolfsimoes/prumo/check@vX.Y.Z
 ```
 
    The caller runs on each pull request, with the full history. It passes the base sha as the input `base-sha`, and the action gives it to the checks in `PRUMO_BASE_SHA`.
-4. Keep `.github/workflows/check.yml`, the release check that the flow calls with the tag (R15). It calls the action with `release: true` and the release tag in `tag`.
+4. Keep `.github/workflows/check.yml`, the release check that the flow calls with the tag (R15). It calls the action with `release: true` and the release tag in `tag`, as its last step. Without this step no rule is checked in a release. `dir` is the folder with the files of the release, the top of a git work tree. `CHECK_DIR` stands for the name that your `check.yml` has for it; when the files are in the workspace, write `${{ github.workspace }}`. Do not leave `dir` empty: the action would check out the repo and check that.
+
+```yaml
+- uses: rolfsimoes/prumo/check@vX.Y.Z
+  with:
+    dir: ${{ env.CHECK_DIR }}
+    release: true
+    tag: ${{ inputs.tag }}
+```
+
 5. Add an exception with a reason for each mandatory rule the repo leaves out:
 
 ```toml
@@ -27,7 +36,7 @@ R08 = "The docs name the agent files to describe a rule."
 9. To run the checks locally, make a shallow clone of `rolfsimoes/prumo` at the tag the caller uses. From that clone folder, run `python3 -m prumo check <repo>`:
 
 ```bash
-git clone --depth 1 --branch v0.12.0 https://github.com/rolfsimoes/prumo.git
+git clone --depth 1 --branch v0.12.1 https://github.com/rolfsimoes/prumo.git
 cd prumo
 python3 -m prumo check ../my-app
 ```

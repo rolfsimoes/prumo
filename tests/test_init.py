@@ -1095,3 +1095,33 @@ def test_the_templates_are_provider_files_that_the_mirror_keeps():
         assert (ROOT / "templates" / name).is_file(), name
         assert not mirror_drops(f"templates/{name}"), name
     assert sorted(p.name for p in (ROOT / "templates").iterdir()) == sorted(TEMPLATE_FILES)
+
+
+# --- the check scripts and CDPATH ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["python", "bash", "javascript", "r"])
+def test_a_check_template_drops_cdpath_before_it_changes_the_folder(language):
+    lines = template(f"check-{language}").splitlines()
+    assert lines.index("unset CDPATH") < lines.index('cd "$(dirname "$0")/.."')
+
+
+def test_the_bash_check_runs_the_suite_of_its_own_repo_with_any_cdpath(tmp_path):
+    for name in ("own", "other"):
+        (tmp_path / name / "tests").mkdir(parents=True)
+        (tmp_path / name / ".prumo").mkdir()
+        suite = tmp_path / name / "tests" / "run.sh"
+        suite.write_text(f"#!/bin/sh\necho the suite of {name}\n")
+        suite.chmod(0o755)
+    check = tmp_path / "own" / ".prumo" / "check"
+    check.write_text(template("check-bash"))
+    check.chmod(0o755)
+    done = subprocess.run(
+        [".prumo/check"],
+        cwd=tmp_path / "own",
+        env={**os.environ, "CDPATH": str(tmp_path / "other")},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout == "the suite of own\n"

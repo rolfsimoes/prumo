@@ -111,8 +111,8 @@ def test_version_file_is_gone_and_the_references_folder_holds_the_references():
     assert (REFERENCES / "test_r07_no_site_data.py").is_file()
 
 
-def test_the_version_is_0_12_0_with_the_s3_contract_rule():
-    assert pyproject()["project"]["version"] == "0.12.0"
+def test_the_version_is_0_12_1_with_check_scripts_that_drop_cdpath():
+    assert pyproject()["project"]["version"] == "0.12.1"
     declared = tomllib.loads((ROOT / DECLARATION).read_text())
     assert "version" not in declared
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prumo"
-version = "0.12.0"
+version = "0.12.1"
 description = "Rules for repos, with reference checks and a checker"
 license = "MIT"
 requires-python = ">=3.11"

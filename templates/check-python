@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the tests of the repo, then its private tests. Run it before each push.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 
 python3 -m pip install -q ".[test]"

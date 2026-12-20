@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds and checks the package, then runs its private tests. Run it before each push.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 
 root="$PWD"

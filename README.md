@@ -11,7 +11,7 @@ An agent writes code fast. prumo writes the shape of your code in one file, `.pr
 ## Start
 
 ```bash
-git clone --depth 1 --branch v0.12.0 https://github.com/rolfsimoes/prumo.git
+git clone --depth 1 --branch v0.12.1 https://github.com/rolfsimoes/prumo.git
 cd prumo
 python3 -m prumo init ../my-app
 ```
@@ -42,6 +42,7 @@ rules = ["R01", "R02", "R03"]
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 python3 -m pip install -q ".[test]"
 python3 -m pytest -q tests
@@ -62,7 +63,7 @@ jobs:
   prumo:
     runs-on: ubuntu-latest
     steps:
-      - uses: rolfsimoes/prumo/check@v0.12.0
+      - uses: rolfsimoes/prumo/check@v0.12.1
         with:
           base-sha: ${{ github.event.pull_request.base.sha }}
 ```

@@ -180,3 +180,8 @@ def test_checkout_is_full_and_without_credentials_only_when_dir_is_empty():
     assert "== ''" in condition(step)
     assert str(step["with"]["fetch-depth"]) == "0"
     assert step["with"]["persist-credentials"] is False
+
+
+def test_the_last_step_drops_cdpath_before_it_looks_for_the_folder():
+    lines = steps()[-1]["run"].splitlines()
+    assert lines.index("unset CDPATH") < next(i for i, x in enumerate(lines) if "$(cd " in x)

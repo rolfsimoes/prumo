@@ -89,6 +89,7 @@ runs:
         PRUMO_BASE_SHA: ${{ inputs.base-sha }}
       run: |
         set -euo pipefail
+        unset CDPATH
         target="$(cd "${PRUMO_DIR:-.}" && pwd)"
         args=("$target")
         if [ "$PRUMO_RELEASE" = "true" ]; then
