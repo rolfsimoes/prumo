@@ -237,3 +237,17 @@ languages = [
 release = [
     "test_r19_decisions.py",
 ]
+
+[[rule]]
+id = "R20"
+title = "Complete S3 contracts"
+concept = "Interface contract"
+mandatory = false
+files = [
+    "files.py",
+    "architecture.py",
+    "test_r20_contracts.py",
+]
+languages = [
+    "r",
+]

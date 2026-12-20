@@ -1,11 +1,12 @@
-# prumo R01 R02 R03 R06: the architecture facts of the package.
+# prumo R01 R02 R03 R06 R20: the architecture facts of the package.
 """The facts the architecture checks share: the table file and the imports and names of a package.
 
 The tables of a repo are in .prumo.toml, the consumer file at the repo top. The package is flat: its
 modules are the .py files in its folder. The file is read when a test runs, never at import.
 A bash repo has other tables (`prefix`, `code`, [owners], [modules]); the shell part below reads
-them and the files under the code folders. An R repo uses `code`, [owners], [modules] and
-[imports]; the R part below reads its code with R's own parser and its NAMESPACE file.
+them and the files under the code folders. An R repo uses `code`, [owners], [modules], [prefixes],
+[imports] and [contracts]; the R part below reads its code and its NAMESPACE file with R's own
+parsers.
 """
 
 import ast
@@ -275,11 +276,11 @@ def best_key(use, keys):
 # --- the shell part: the tables and files of a bash repo -----------------------------------------
 
 
-def load_shell_table(rule, texts=(), lists=(), sections=()):
+def load_shell_table(rule, texts=(), lists=(), sections=(), required=()):
     """The table of a bash repo; fails when a key is missing or a value has the wrong type.
 
-    texts and lists name the top keys that must be a text or a list. Each section is optional;
-    when present, it must be a table of texts.
+    texts and lists name the top keys that must be a text or a list. Each section is a
+    table of texts; it may be missing, unless required also names it.
     """
     table = _read(rule)
     for keys, kind, word in ((texts, str, "text"), (lists, list, "list")):
@@ -289,6 +290,8 @@ def load_shell_table(rule, texts=(), lists=(), sections=()):
             if not isinstance(table[key], kind):
                 raise TableError(f"{rule}: {TABLE_FILE}: {key} must be a {word}")
     for name in sections:
+        if name in required and name not in table:
+            raise TableError(f"{rule}: {TABLE_FILE}: missing key {name}")
         rows = table.setdefault(name, {})
         if not isinstance(rows, dict):
             raise TableError(f"{rule}: {TABLE_FILE}: {name} must be a table")
@@ -335,24 +338,40 @@ R_SUFFIXES = (".R", ".r")
 GLOB = re.compile(r"[*?[]")
 # A valid module name of [modules].
 R_MODULE_NAME = re.compile(r"[A-Za-z0-9._-]+")
-# A NAMESPACE directive: its name and the text between its parentheses.
-DIRECTIVE = re.compile(r"\b(importFrom|import|S3method)\s*\(([^)]*)\)")
-# The R code that reads the files: the repo top is its argument, the files come on stdin.
-# Each output line is tab-separated: file, kind, then the fields of the kind.
-#   def <name> <generic|plain>   a top-level `name <- function` or `name = function`
+# The file that says what an R package exports and imports.
+NAMESPACE = "NAMESPACE"
+# The R code that reads the files and NAMESPACE: the repo top is its argument, the files come on
+# stdin. Each output line is tab-separated: file, kind, then the fields of the kind. The fields are
+# escaped as R shows a string, so a tab or a line end in a name does not split a line.
+#   def <name> <generic|plain> <line>   a top-level `name <- function` or `name = function`
 #   use <name> <line>            a symbol, function call or %op%, not after $, @, :: or :::;
 #                                a symbol that an enclosing function binds (a formal argument,
 #                                a loop variable, or a `<-` or `=` target at any depth of its
 #                                body, outside its nested functions) is not a use
 #   ns <package> <name> <line>   package::name or package:::name
 #   lib <package> <line>         library, require, requireNamespace or loadNamespace
-#   error <message>              the file does not parse
+#   error <message>              the file does not parse, or R cannot read NAMESPACE
+# The lines of NAMESPACE, which R's parseNamespaceFile reads:
+#   export <name>                a name of export, or a function that exportPattern matches
+#   import <package>             import(package)
+#   from <package> <name>        importFrom(package, name); the name is the one the package uses
+#   method <generic> <class> <function>   S3method(generic, class) or with a third argument
 R_READER = r"""
 root <- commandArgs(TRUE)[1]
 rels <- readLines(file("stdin"), warn = FALSE)
 loaders <- c("library", "require", "requireNamespace", "loadNamespace")
-emit <- function(...) cat(paste(..., sep = "\t"), "\n", sep = "")
+emit <- function(rel, kind, ...) {
+  fields <- lapply(list(...), encodeString)
+  if (0L %in% lengths(fields)) return(invisible())
+  cat(paste0(do.call(paste, c(list(rel, kind), fields, sep = "\t")), "\n"), sep = "")
+}
+fail <- function(rel, e) {
+  text <- strsplit(conditionMessage(e), "\n", fixed = TRUE)[[1]][1]
+  text <- sub("^:", "", sub(file.path(root, rel), "", text, fixed = TRUE))
+  cat(rel, "\terror\t", gsub("[\t\r]", " ", text), "\n", sep = "")
+}
 unquote <- function(x) gsub("^[`'\"]|[`'\"]$", "", x)
+defined <- character()
 for (rel in rels) {
   path <- file.path(root, rel)
   exprs <- tryCatch(
@@ -360,12 +379,12 @@ for (rel in rels) {
     error = function(e) e
   )
   if (inherits(exprs, "error")) {
-    text <- strsplit(conditionMessage(exprs), "\n", fixed = TRUE)[[1]][1]
-    text <- sub("^:", "", sub(path, "", text, fixed = TRUE))
-    emit(rel, "error", gsub("\t", " ", text))
+    fail(rel, exprs)
     next
   }
-  for (e in exprs) {
+  starts <- vapply(attr(exprs, "srcref"), function(ref) ref[1L], 1L)
+  for (k in seq_along(exprs)) {
+    e <- exprs[[k]]
     if (!is.call(e) || length(e) != 3L) next
     if (!(as.character(e[[1]])[1] %in% c("<-", "=", "<<-"))) next
     lhs <- e[[2]]
@@ -373,7 +392,8 @@ for (rel in rels) {
     if (!(is.symbol(lhs) || is.character(lhs))) next
     if (!is.call(rhs) || !identical(rhs[[1]], as.name("function"))) next
     kind <- if ("UseMethod" %in% all.names(rhs)) "generic" else "plain"
-    emit(rel, "def", as.character(lhs), kind)
+    emit(rel, "def", as.character(lhs), kind, starts[k])
+    defined <- c(defined, as.character(lhs))
   }
   pd <- utils::getParseData(exprs, includeText = TRUE)
   if (is.null(pd) || nrow(pd) == 0L) next
@@ -441,14 +461,38 @@ for (rel in rels) {
   calls <- c("SYMBOL_FUNCTION_CALL", "SYMBOL", "SPECIAL")
   use <- which(tok %in% calls & !(par %in% after) & !local)
   seen <- unique(data.frame(name = unquote(txt[use]), line = line[use]))
-  for (k in seq_len(nrow(seen))) emit(rel, "use", seen$name[k], seen$line[k])
+  emit(rel, "use", seen$name, seen$line)
+}
+ns <- tryCatch({
+  ns <- parseNamespaceFile(basename(root), dirname(root), mustExist = FALSE)
+  matched <- lapply(ns$exportPatterns, grep, defined, value = TRUE)
+  ns$exports <- c(ns$exports, unlist(matched))
+  ns
+}, error = function(e) e)
+if (inherits(ns, "error")) {
+  fail("NAMESPACE", ns)
+} else {
+  emit("NAMESPACE", "export", ns$exports)
+  for (i in ns$imports) {
+    if (is.character(i) || !is.null(i$except)) {
+      emit("NAMESPACE", "import", i[[1]])
+    } else {
+      new <- names(i[[2]])
+      names <- if (is.null(new)) i[[2]] else ifelse(nzchar(new), new, i[[2]])
+      emit("NAMESPACE", "from", i[[1]], names)
+    }
+  }
+  s3 <- ns$S3methods
+  fun <- ifelse(is.na(s3[, 3]), paste(s3[, 1], s3[, 2], sep = "."), s3[, 3])
+  emit("NAMESPACE", "method", s3[, 1], s3[, 2], fun)
 }
 """
 
 
-def load_r_table(rule, sections=()):
-    """The table of an R repo: `code` and the text tables [modules] and the given sections."""
-    return load_shell_table(rule, lists=("code",), sections=("modules", *sections))
+def load_r_table(rule, sections=(), required=()):
+    """The table of an R repo: `code` and the text tables [modules], sections and required ones."""
+    names = ("modules", *sections, *required)
+    return load_shell_table(rule, lists=("code",), sections=names, required=required)
 
 
 def r_files(table):
@@ -457,7 +501,10 @@ def r_files(table):
 
 
 def glob_match(key, rel):
-    """True when the path matches the glob key; `*` and `?` do not match `/`."""
+    """True when the path matches the glob key; `*` and `?` do not match `/`.
+
+    A key that is not a valid pattern, such as `[z-a]`, matches nothing.
+    """
     out = []
     i = 0
     while i < len(key):
@@ -482,7 +529,10 @@ def glob_match(key, rel):
             out.append(f"[{inside}]")
         else:
             out.append(re.escape(c))
-    return re.fullmatch("".join(out), rel) is not None
+    try:
+        return re.fullmatch("".join(out), rel) is not None
+    except re.error:
+        return False
 
 
 def r_modules(rule, table, files):
@@ -534,15 +584,48 @@ def r_modules(rule, table, files):
 
 
 def r_facts(rule, files):
-    """(file -> facts, faults) read by one Rscript run; a missing Rscript is a TableError.
+    """(file -> facts, namespace, faults) read by one Rscript run.
 
-    The facts of a file: defs (name -> True for a generic with UseMethod), uses ((name, line)
-    pairs), ns ((package, name, line)) and libs ((package, line)). A file that does not parse has
-    no facts and gives a fault.
+    The facts of a file: defs (name -> (True for a generic with UseMethod, line)), uses ((name,
+    line) pairs), ns ((package, name, line)) and libs ((package, line)). A file that does not parse
+    has no facts and gives a fault. A missing Rscript is a TableError.
+
+    The namespace: present (the file exists), broken (R cannot read it, which is a fault), exports
+    (the names of export and the functions that exportPattern matches), import_from (package ->
+    names), import (packages), methods (the functions of the S3method lines: `generic.class`, or
+    the one a third argument names) and method_pairs ((generic, class) of the same lines). A
+    missing or broken NAMESPACE has none of them.
     """
     found = {rel: {"defs": {}, "uses": [], "ns": [], "libs": []} for rel in files}
-    if not files:
-        return found, []
+    namespace = {
+        "present": (ROOT / NAMESPACE).exists(),
+        "broken": False,
+        "exports": set(),
+        "import_from": {},
+        "import": set(),
+        "methods": set(),
+        "method_pairs": set(),
+    }
+    if not files and not namespace["present"]:
+        return found, namespace, []
+    faults = []
+    for row in _r_rows(rule, files):
+        rel, *fields = row.split("\t")
+        if rel == NAMESPACE and fields[0] == "error":
+            namespace["broken"] = True
+            faults.append(f"{rule}: {NAMESPACE} cannot be read: {fields[1]}")
+        elif rel == NAMESPACE:
+            _namespace_row(namespace, *fields)
+        elif rel in found and fields[0] == "error":
+            faults.append(f"{rule}: {rel}: does not parse: {fields[1]}")
+            del found[rel]
+        elif rel in found:
+            _code_row(found[rel], *fields)
+    return found, namespace, faults
+
+
+def _r_rows(rule, files):
+    """The output lines of R_READER for the files; a missing or failed Rscript is a TableError."""
     if shutil.which("Rscript") is None:
         raise TableError(f"{rule}: Rscript is required and was not found")
     done = subprocess.run(
@@ -557,65 +640,71 @@ def r_facts(rule, files):
     if done.returncode != 0:
         lines = done.stderr.strip().splitlines() or [f"exit code {done.returncode}"]
         raise TableError(f"{rule}: Rscript failed: {lines[-1]}")
-    faults = []
-    for row in done.stdout.splitlines():
-        rel, kind, *fields = row.split("\t")
-        facts = found.get(rel)
-        if facts is None:
-            continue
-        if kind == "error":
-            faults.append(f"{rule}: {rel}: does not parse: {fields[0]}")
-            del found[rel]
-        elif kind == "def":
-            facts["defs"][fields[0]] = fields[1] == "generic"
-        elif kind == "use":
-            facts["uses"].append((fields[0], int(fields[1])))
-        elif kind == "ns":
-            facts["ns"].append((fields[0], fields[1], int(fields[2])))
-        elif kind == "lib":
-            facts["libs"].append((fields[0], int(fields[1])))
-    return found, faults
+    return done.stdout.split("\n")
 
 
-def r_namespace():
-    """The NAMESPACE directives: importFrom (package -> names), import (packages), S3 methods.
+def _code_row(facts, kind, name, *fields):
+    """Record a def, use, ns or lib line of R_READER in the facts of its file."""
+    if kind == "def":
+        facts["defs"][name] = (fields[0] == "generic", int(fields[1]))
+    elif kind == "use":
+        facts["uses"].append((name, int(fields[0])))
+    elif kind == "ns":
+        facts["ns"].append((name, fields[0], int(fields[1])))
+    elif kind == "lib":
+        facts["libs"].append((name, int(fields[0])))
 
-    A missing file has none. S3 methods are the names `generic.class`, or the function a third
-    argument names.
-    """
-    found = {"import_from": {}, "import": set(), "methods": set()}
-    try:
-        text = (ROOT / "NAMESPACE").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return found
-    text = "\n".join(line.split("#", 1)[0] for line in text.split("\n"))
-    for kind, inside in DIRECTIVE.findall(text):
-        args = []
-        for part in inside.split(","):
-            if "=" in part:
-                break
-            if part.strip().strip("\"'`"):
-                args.append(part.strip().strip("\"'`"))
-        if not args:
-            continue
-        if kind == "importFrom":
-            found["import_from"].setdefault(args[0], set()).update(args[1:])
-        elif kind == "import":
-            found["import"].update(args)
-        elif len(args) >= 2:
-            found["methods"].add(args[2] if len(args) > 2 else f"{args[0]}.{args[1]}")
-    return found
+
+def _namespace_row(namespace, kind, name, *fields):
+    """Record an export, import, from or method line of R_READER in the namespace."""
+    if kind == "export":
+        namespace["exports"].add(name)
+    elif kind == "import":
+        namespace["import"].add(name)
+    elif kind == "from":
+        namespace["import_from"].setdefault(name, set()).add(fields[0])
+    elif kind == "method":
+        namespace["method_pairs"].add((name, fields[0]))
+        namespace["methods"].add(fields[1])
+
+
+def _generic_names(facts):
+    """The S3 generics of the package: the functions that call UseMethod."""
+    return {name for f in facts.values() for name, (generic, _) in f["defs"].items() if generic}
+
+
+def _generic_of(name, generics):
+    """The longest generic that a name `generic.class` starts with, or None."""
+    starts = [name[:i] for i, c in enumerate(name) if c == "." and name[:i] in generics]
+    return starts[-1] if starts else None
 
 
 def r_methods(facts, namespace):
     """The S3 methods of the package: registered in NAMESPACE, or `generic.class` of a generic."""
-    generics = {name for f in facts.values() for name, generic in f["defs"].items() if generic}
-    methods = set(namespace["methods"])
+    generics = _generic_names(facts)
+    defined = {name for f in facts.values() for name in f["defs"]}
+    return namespace["methods"] | {name for name in defined if _generic_of(name, generics)}
+
+
+def r_generic_classes(facts, namespace):
+    """Each S3 generic of the package -> the set of classes it has a method for.
+
+    Takes the facts and the namespace of r_facts. A generic is a function that calls UseMethod; one
+    with no method has an empty set. A class counts when an S3method line registers it, or when the
+    package defines the function `generic.class`. Between generics that start the same name, the
+    longest wins. A function that is itself a generic is no method by its definition, only by an
+    S3method line. The class `default` is in the set like any other.
+    """
+    found = {name: set() for name in _generic_names(facts)}
+    for generic, name in namespace["method_pairs"]:
+        if generic in found:
+            found[generic].add(name)
     for f in facts.values():
         for name in f["defs"]:
-            if any(name[:i] in generics for i, c in enumerate(name) if c == "." and i):
-                methods.add(name)
-    return methods
+            generic = None if name in found else _generic_of(name, found)
+            if generic and name != f"{generic}.":
+                found[generic].add(name[len(generic) + 1 :])
+    return found
 
 
 def r_definers(facts, module_of):

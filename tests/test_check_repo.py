@@ -312,6 +312,31 @@ def test_exception_for_a_rule_listed_in_rules_is_a_fault(tmp_path, light):
     assert any("R18" in line for line in out), out
 
 
+# --- the architecture keys of 0.12.0 ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'prefixes = { backend = "bck" }',
+        'contracts = { op = { generics = [".op_*"], classes = ["build"] } }',
+        'layers = [["app"], ["core"]]',
+    ],
+)
+def test_the_keys_prefixes_contracts_and_layers_are_accepted(tmp_path, extra, light):
+    repo = make_sample(tmp_path, toml=decl(extra=extra))
+    code, out, err = run_release_err(repo, prumo=light)
+    assert not [line for line in out if "unknown key" in line], out
+    assert "Traceback" not in err
+
+
+def test_another_key_beside_them_is_still_an_unknown_key_fault(tmp_path, light):
+    repo = make_sample(tmp_path, toml=decl(extra="bogus = 1"))
+    code, out = run_release(repo, prumo=light)
+    assert code == 1
+    assert f"{DECLARATION}: unknown key 'bogus'" in out, out
+
+
 # --- leftover copies, as faults of the checker -----------------------------------------------
 
 

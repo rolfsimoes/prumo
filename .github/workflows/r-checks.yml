@@ -1,5 +1,5 @@
-# prumo's own workflow. The R01, R02, R03 and R10 tests for R repos need R, which prumo.yml does
-# not set up.
+# prumo's own workflow. The R01, R02, R03, R10 and R20 tests for R repos need R, which
+# prumo.yml does not set up.
 name: R checks
 
 on:
@@ -30,4 +30,4 @@ jobs:
         run: pip install -e ".[test]"
 
       - name: Run the R reference tests
-        run: python3 -m pytest tests/test_r_references.py tests/test_r_architecture.py
+        run: python3 -m pytest tests/test_r_references.py tests/test_r_architecture.py tests/test_r20_contracts.py

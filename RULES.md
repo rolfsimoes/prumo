@@ -1,10 +1,10 @@
 # Rules
 
-This file is the catalog of prumo. Each rule has an id, `R01` to `R19`. An id never changes meaning. A rule that is dropped keeps its id.
+This file is the catalog of prumo. Each rule has an id, `R01` to `R20`. An id never changes meaning. A rule that is dropped keeps its id.
 
 A rule is mandatory when it says `Mandatory: yes`. Every repo must adopt a mandatory rule. A repo may leave one out only by an exception in its `.prumo.toml`, with a reason.
 
-A repo adopts the rules listed in `rules` of its `.prumo.toml`, besides the mandatory ones. A repo declares its language: `python`, `bash`, `javascript` or `r`. Each rule has one reference file in `references/`: a pytest file named `test_rNN_<subject>.py`, where NN is the id of the rule. The file runs for every language, and its part that depends on the language branches on the `language` of the repo. The checker `prumo/__main__.py` runs the files on the repo, so the repo holds no copy of them. `rules.toml` lists the rules; it must agree with this file. A `.prumo.toml` holds `language`, `rules`, `exceptions` and the architecture tables of R01, R02, R03 and R06. It holds no version: the tag of the caller is the version. The reference files carry no version. R17 is adopted when `llms.txt` exists at the repo top.
+A repo adopts the rules listed in `rules` of its `.prumo.toml`, besides the mandatory ones. A repo declares its language: `python`, `bash`, `javascript` or `r`. Each rule has one reference file in `references/`: a pytest file named `test_rNN_<subject>.py`, where NN is the id of the rule. The file runs for every language, and its part that depends on the language branches on the `language` of the repo. The checker `prumo/__main__.py` runs the files on the repo, so the repo holds no copy of them. `rules.toml` lists the rules; it must agree with this file. A `.prumo.toml` holds `language`, `rules`, `exceptions` and the architecture tables of R01, R02, R03, R06 and R20. It holds no version: the tag of the caller is the version. The reference files carry no version. R17 is adopted when `llms.txt` exists at the repo top.
 
 ## Principles
 
@@ -23,17 +23,17 @@ Source: a bash sandbox tool, check MO04 (bash check); a Python API client, test_
 ## R02 Information hiding
 
 Concept: Information hiding
-Rule: A private name (leading underscore) of a module is not used by another module. In R a private name starts with a dot. In a language without a namespace per module (bash), the public names of a module also carry its prefix.
+Rule: A private name (leading underscore) of a module is not used by another module. In R a dot means not exported: a function that NAMESPACE exports does not start with a dot, one that it does not export starts with a dot and the prefix of its module. In a language without a namespace per module (bash), the public names of a module also carry its prefix.
 Why: Other modules depend only on the public surface, so the inside can change.
-Checked by: references/test_r02_private_names.py. For Python it checks the modules of the package and the sister packages of `.prumo.toml`. For bash it checks that each function carries the prefix of the repo and its module name, as `<prefix>_<module>_`. For R a module uses no function of another module whose name starts with a dot; S3 methods are not faults. An argument, a loop variable or a local assignment of a function, with the name of a function, is not a use of that function there; a call of the name still is.
-Source: a bash sandbox tool, checks MO01 to MO03 for bash (a function name carries the module prefix); a Python API client and a Python terminal client, test_architecture private names
+Checked by: references/test_r02_private_names.py. For Python it checks the modules of the package and the sister packages of `.prumo.toml`. For bash it checks that each function carries the prefix of the repo and its module name, as `<prefix>_<module>_`. For R it reads the exports of NAMESPACE and the `[prefixes]` table, which gives each module one prefix, so `backend = "bck"` means `.bck_`. A function that is exported and starts with a dot, one that is not exported and has no dot, and a dotted function outside the prefix of its module are faults. Free of these: S3 methods, infix operators such as `%||%`, and the hooks of R (`.onLoad`, `.onAttach`, `.onUnload`, `.onDetach`, `.Last.lib`). A fault names file, line and function. Who calls whom is checked by R03, not here. Known limit: only `name <- function(...)` at the top of a file is a function, so `f <- memoise(function(x) x)` is not seen.
+Source: a bash sandbox tool, checks MO01 to MO03 for bash (a function name carries the module prefix); a Python API client and a Python terminal client, test_architecture private names; an R package, functions with no dot and a prefix used by two files
 
 ## R03 Acyclic dependencies
 
 Concept: Acyclic dependencies principle
 Rule: Internal imports follow one declared table or layer order, and the import graph has no cycle. A sister package that several modules use is declared in the same table file, with the submodules each module imports.
 Why: Modules can be understood, tested and released from the bottom up.
-Checked by: references/test_r03_imports.py, with the `[imports]` and `[packages]` tables of `.prumo.toml`. For R, `[imports]` gives the modules each module uses, from `[modules]`; no cycle is allowed. Python and R repos. Other languages: not yet.
+Checked by: references/test_r03_imports.py, with the `[imports]` and `[packages]` tables of `.prumo.toml`. For R, `[imports]` gives the modules each module uses, from `[modules]`; no cycle is allowed, and a fault names file, line and function: `FILE:LINE: MODULE uses NAME of OWNER, which its row in imports does not list`. In R an argument, a loop variable or a local assignment of a function, with the name of a function, is not a use of that function there; a call of the name still is, and a call of an S3 method is not a use of its module. The optional top key `layers` lists the layers from the top to the bottom, each a list of modules. With it, a module may use only a module of the layer right below its own: a use inside the same layer, two layers down or upwards is a fault, also when `[imports]` lists it. Python and R repos. Other languages: not yet.
 Source: a Python API client and a Python terminal client, test_architecture ALLOWED_INTERNAL; a JavaScript app, checks S01 and S03
 
 ## R04 Single source of truth
@@ -176,3 +176,11 @@ Rule: A public file says what the rule is and why. It does not say who decided i
 Why: A reader cannot ask that person, and such a sentence ages. The rule and its reason stay useful. Agents often write it from a chat that the reader never sees.
 Checked by: references/test_r19_decisions.py, with the file list of `references/files.py`. The check runs the same for every language. It looks for a role (owner, maintainer, product owner, project lead) next to a verb or a noun of decision, in both orders, or before a date, and for "as the user" before such a verb. The word for a role alone is no fault, so a module that owns a dependency (R01) is free. It reads the files that the public mirror keeps: the agent files, `.prumo/`, `.github/dependabot.yml` and the workflows of the fork flow are left out. A decision told in other words, or with the name of a person, is not found. A sentence about an approval step of the product itself can match: write it without the role.
 Source: a JavaScript app, check_public
+
+## R20 Complete S3 contracts
+
+Concept: Interface contract
+Rule: Each class of an S3 contract has a method for every generic of the contract, and no other class has one.
+Why: Nothing warns about a missing S3 method until the call, so the contract is checked before it.
+Checked by: references/test_r20_contracts.py, with the `[contracts.NAME]` tables of `.prumo.toml`, each with `generics` (names or patterns) and `classes`, and the NAMESPACE of the package. R repos only. A generic is a function of the package that calls `UseMethod`. A class has a method when NAMESPACE registers it or the package defines `generic.class`; a `default` method never completes a contract and is never a fault. A name or pattern that matches no generic, and a generic in two contracts, are faults. Known limit: only `name <- function(...)` at the top of a file is a function, so `f <- memoise(function(x) x)` is not seen.
+Source: an R package, four plan classes and a raster class that share sets of generics

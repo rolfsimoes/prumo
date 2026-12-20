@@ -4,9 +4,11 @@
 In a bash repo, each function carries the prefix of its module: `<prefix>_<module>_`. A module is
 a .sh file under the `code` folders, named by its file; [modules] maps any other file to a name.
 
-In an R repo, a private function is one whose name starts with a dot. A module is an R file under
-the `code` folders, named by its file without .R, or the group of files that [modules] names. A
-module uses no private function of another module. An S3 method is not a separate name.
+In an R repo, a dot at the start of a name means that NAMESPACE does not export the function. So an
+exported one does not start with a dot, and any other starts with a dot and the module prefix:
+[prefixes] `backend = "bck"` means `.bck_`. A module is an R file under the `code` folders, named by
+its file without .R, or the group of files that [modules] names. S3 methods, infix operators and
+the hooks of R are free of this. R03 checks which module uses which.
 """
 
 import ast
@@ -24,6 +26,10 @@ RULE = "R02"
 # A function definition at the start of a line: `function name` or `name ()`.
 FUNCTION = re.compile(r"^(function\s+([A-Za-z0-9_:.@-]+)|([A-Za-z0-9_:.@-]+)\s*\(\))", re.ASCII)
 MODULE_NAME = re.compile(r"[a-z0-9]+", re.ASCII)
+# R: a valid value of [prefixes], an infix operator, and the functions that R itself calls.
+R_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+R_OPERATOR = re.compile(r"%.*%")
+R_HOOKS = {".onLoad", ".onAttach", ".onUnload", ".onDetach", ".Last.lib"}
 
 
 def shell_faults():
@@ -57,22 +63,60 @@ def shell_faults():
     return faults
 
 
+def r_prefixes(rows, modules):
+    """(module -> its valid prefix, faults) of the [prefixes] rows of an R repo."""
+    faults = [f"{RULE}: {m} is a module with no row in prefixes" for m in modules if m not in rows]
+    valid = {}
+    shared = {}
+    for name, prefix in sorted(rows.items()):
+        if name not in modules:
+            faults.append(f"{RULE}: prefixes has a row for {name}, which is not a module")
+        if not R_PREFIX.fullmatch(prefix):
+            faults.append(f"{RULE}: prefixes.{name}: invalid prefix {prefix}")
+        elif name in modules:
+            valid[name] = prefix
+            shared.setdefault(prefix, []).append(name)
+    faults += [
+        f"{RULE}: prefixes: {prefix} is the prefix of more than one module: {', '.join(names)}"
+        for prefix, names in shared.items()
+        if len(names) > 1
+    ]
+    return valid, faults
+
+
+def r_name_fault(name, exported, module, prefix):
+    """What is wrong with the name of an R function, or None; a prefix of None is not checked."""
+    dotted = name.startswith(".")
+    if exported:
+        return "is exported and starts with a dot" if dotted else None
+    if not dotted:
+        return "is not exported and does not start with a dot"
+    if prefix and not name.startswith(f".{prefix}_"):
+        return f"is outside the prefix .{prefix}_ of module {module}"
+    return None
+
+
 def r_faults():
-    """The uses of a private function of another module, and faults of the code or tables."""
-    table = arch.load_r_table(RULE)
+    """The function names of an R repo against NAMESPACE and [prefixes], and bad tables."""
+    table = arch.load_r_table(RULE, required=("prefixes",))
     files = arch.r_files(table)
     module_of, faults = arch.r_modules(RULE, table, files)
-    facts, parse_faults = arch.r_facts(RULE, files)
-    faults += parse_faults
-    definers = arch.r_definers(facts, module_of)
-    methods = arch.r_methods(facts, arch.r_namespace())
-    for rel in sorted(facts):
+    prefixes, prefix_faults = r_prefixes(table["prefixes"], sorted(set(module_of.values())))
+    facts, namespace, read_faults = arch.r_facts(RULE, files)
+    faults += prefix_faults + read_faults
+    if not namespace["present"]:
+        faults.append(f"{RULE}: {arch.NAMESPACE} is missing")
+    if not namespace["present"] or namespace["broken"]:
+        return faults
+    free = arch.r_methods(facts, namespace) | R_HOOKS
+    for rel, f in facts.items():
         module = module_of[rel]
-        for name, number in sorted(set(facts[rel]["uses"]), key=lambda use: (use[1], use[0])):
-            owners = definers.get(name, [])
-            if not name.startswith(".") or name in methods or not owners or module in owners:
+        for name, (_, line) in sorted(f["defs"].items(), key=lambda row: row[1][1]):
+            if name in free or R_OPERATOR.fullmatch(name):
                 continue
-            faults.append(f"{RULE}: {rel}:{number}: {module} uses private {name} of {owners[0]}")
+            text = r_name_fault(name, name in namespace["exports"], module, prefixes.get(module))
+            if text:
+                faults.append(f"{RULE}: {rel}:{line}: {name} {text}")
     return faults
 
 

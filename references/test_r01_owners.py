@@ -77,9 +77,8 @@ def r_faults():
         for owner in sorted(set(owners.values()))
         if owner not in files and owner.endswith(arch.R_SUFFIXES) and (arch.ROOT / owner).is_file()
     ]
-    facts, parse_faults = arch.r_facts(RULE, files + extra)
-    faults += parse_faults
-    namespace = arch.r_namespace()
+    facts, namespace, read_faults = arch.r_facts(RULE, files + extra)
+    faults += read_faults
     defined = {name for f in facts.values() for name in f["defs"]}
     faults += [
         f"{RULE}: NAMESPACE: import({package}) hides which names come from {package}; "
@@ -103,6 +102,8 @@ def r_faults():
         ]
         if not (arch.ROOT / owner).is_file():
             faults.append(f"{RULE}: {owner}: owner file of {package} is missing")
+        elif namespace["broken"]:
+            continue  # the owner may use the package by an importFrom that R cannot read
         elif owner in facts and not lines[owner] and package not in namespace["import"]:
             faults.append(f"{RULE}: {owner}: does not use {package}")
     return faults

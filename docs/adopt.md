@@ -22,42 +22,59 @@ R08 = "The docs name the agent files to describe a rule."
 ```
 
 6. R17 is adopted when `llms.txt` exists at the top of the repo, and then the checker checks it.
-7. Put the tables of R01, R02 and R03 in `.prumo.toml`: each language has the ones that the table below lists. A Python repo also puts the table of R06 there.
+7. Put the tables of R01, R02, R03 and R20 in `.prumo.toml`: each language has the ones that the table below lists. A Python repo also puts the table of R06 there.
 8. Install the lint tools of the language, as the table below says.
 9. To run the checks locally, make a shallow clone of `rolfsimoes/prumo` at the tag the caller uses. From that clone folder, run `python3 -m prumo check <repo>`:
 
 ```bash
-git clone --depth 1 --branch v0.11.1 https://github.com/rolfsimoes/prumo.git
+git clone --depth 1 --branch v0.12.0 https://github.com/rolfsimoes/prumo.git
 cd prumo
 python3 -m prumo check ../my-app
 ```
 
-| Language | Version file (R15) | Lint tools (R10) | Tables of R01, R02 and R03 in `.prumo.toml` |
+| Language | Version file (R15) | Lint tools (R10) | Tables of R01, R02, R03 and R20 in `.prumo.toml` |
 | --- | --- | --- | --- |
-| `python` | `pyproject.toml` | ruff | `package`, `pure`, `[owners]`, `[imports]`, `[packages]`, `[restricted]` |
+| `python` | `pyproject.toml` | ruff | `package`, `pure`, `[owners]`, `[imports]`, `[packages]`, `[restricted]` and `layers` |
 | `bash` | first line of `VERSION` | `bash -n` and shellcheck | `prefix`, `code`, `[owners]`, `[modules]` |
 | `javascript` | `version` in `package.json` | eslint and prettier from `node_modules/.bin` | none |
-| `r` | `Version` in `DESCRIPTION` | lintr, after pkgload | `code`, `[owners]`, `[modules]`, `[imports]` |
+| `r` | `Version` in `DESCRIPTION` | lintr, after pkgload | `code`, `[owners]`, `[modules]`, `[prefixes]`, `[imports]`, `[contracts]` and `layers` |
 
 An R repo declares its tables like this:
 
 ```toml
 language = "r"
 code = ["R"]
-rules = ["R01", "R02", "R03"]
+rules = ["R01", "R02", "R03", "R20"]
 
 [owners]
 terra = "R/rst.R"
 
 [modules]
 "R/cube_*.R" = "cube"
+"R/op_*.R" = "op"
+
+[prefixes]
+cube = "cube"
+op = "op"
+rst = "rst"
 
 [imports]
-cube = ["rst"]
+cube = ["op"]
+op = ["rst"]
 rst = []
+
+[contracts.op]
+generics = [".op_*"]
+classes = ["build", "eval"]
 ```
 
-Every module needs a row in `[imports]`; a file with no `[modules]` entry is its own module, named by its file without `.R`.
+Every module needs a row in `[prefixes]` and in `[imports]`; a file with no `[modules]` entry is its own module, named by its file without `.R`. A function that NAMESPACE does not export starts with a dot, then the prefix of its module and `_`, as `.rst_open` in module `rst` with the prefix `rst`. A contract fails when a class in it has no method for one of its generics, or when a class that it does not list has one.
+
+`layers` is optional, for Python and R. It lists the layers from the top to the bottom. A module may use only modules of the next layer down, so a use in the same layer, two layers down or upwards is a fault. Every module is in one layer. Without `layers`, nothing changes. It is a top key: write it before the first table of the file.
+
+```toml
+layers = [["cube"], ["op"], ["rst"]]
+```
 
 Each language also needs these:
 

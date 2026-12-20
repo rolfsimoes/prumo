@@ -110,3 +110,11 @@ def test_r_checks_workflow_is_only_for_the_r_tests():
     assert "R10" in text
     assert len(re.findall(r"python3 -m pytest", text)) == 1
     assert "bash" not in text.lower().replace("/bin/bash", "")
+
+
+def test_r_checks_workflow_runs_the_r20_contracts_test_in_its_last_step():
+    text = R_WORKFLOW.read_text()
+    pytest_lines = [line for line in text.splitlines() if "python3 -m pytest" in line]
+    assert len(pytest_lines) == 1, pytest_lines
+    assert "tests/test_r20_contracts.py" in pytest_lines[0]
+    assert text.rstrip().endswith(pytest_lines[0].strip()), text

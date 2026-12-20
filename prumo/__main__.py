@@ -13,8 +13,9 @@ The declaration is DIR/.prumo.toml: `language` (python, bash, javascript or r), 
 of the rules the repo adopts besides the mandatory ones) and `exceptions` (rule id to a reason;
 only for a mandatory rule). A `version` or `root` key, another key, a bad rule id, an unknown
 rule, an exception without a text reason, for a rule that is not mandatory or for a listed rule
-are faults. The architecture keys of R01, R02, R03 and R06 are also accepted: `package`, `pure`,
-`prefix`, `code` and the tables `owners`, `imports`, `modules`, `restricted` and `packages`.
+are faults. The architecture keys of R01, R02, R03, R06 and R20 are also accepted: `package`,
+`pure`, `prefix`, `code`, `layers` and the tables `owners`, `imports`, `modules`, `restricted`,
+`packages`, `prefixes` and `contracts`.
 A declaration at an old place (DIR/.prumo/prumo.toml or
 DIR/prumo.toml) is a fault.
 When the declaration has a fault, no rule runs.
@@ -75,6 +76,9 @@ ARCHITECTURE_KEYS = (
     "modules",
     "restricted",
     "packages",
+    "prefixes",
+    "contracts",
+    "layers",
 )
 KEYS = ("language", "rules", "exceptions", *ARCHITECTURE_KEYS)
 REMOVED = {

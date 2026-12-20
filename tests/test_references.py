@@ -833,6 +833,132 @@ def test_r03_sister_package_row_entry_outside_modules_fails(tmp_path):
     assert_line(sister_run(tmp_path, "R03", users=users), "R03", "zzz", "not in modules")
 
 
+# R03, the layer order. The sample uses: cli -> http -> transport; __init__ uses nothing.
+
+NOT_NEXT = "which is not in the next layer down"
+TWO_DOWN = {"cli": "from .http import get\nfrom . import transport\n"}
+TWO_DOWN_ROWS = {**BASE_TABLE["imports"], "cli": ["http", "transport"]}
+
+
+def r03_lines(out):
+    """The R03 fault lines of a run, without the pytest decoration, in order, with no repeat."""
+    found = []
+    for line in out.splitlines():
+        line = line.strip().removeprefix("E").strip().removeprefix("AssertionError: ")
+        if line.startswith("R03:") and line not in found:
+            found.append(line)
+    return found
+
+
+def layers_run(tmp_path, layers, **kwargs):
+    """Run R03 on the sample with a `layers` key; return its sorted fault lines (code 1 only)."""
+    toml = f"layers = {layers}\n" + arch_toml(packages=kwargs.pop("packages", None), **kwargs)
+    code, out = arch_run(tmp_path, "R03", toml=toml, **kwargs)
+    assert code == 1, out
+    return sorted(r03_lines(out))
+
+
+GOOD_LAYERS = '[["cli", "__init__"], ["http"], ["transport"]]'
+
+
+def test_r03_layers_one_layer_down_passes(tmp_path):
+    assert_pass(arch_run(tmp_path, "R03", toml=f"layers = {GOOD_LAYERS}\n" + arch_toml()))
+
+
+def test_r03_layers_sister_packages_are_free(tmp_path):
+    spec = dict(SISTER["apiclient"])
+    toml = f"layers = {GOOD_LAYERS}\n" + arch_toml(packages={"apiclient": spec})
+    assert_pass(arch_run(tmp_path, "R03", toml=toml, modules=sister_modules()))
+
+
+def test_r03_without_layers_a_use_that_skips_a_layer_passes(tmp_path):
+    assert_pass(arch_run(tmp_path, "R03", modules=TWO_DOWN, imports=TWO_DOWN_ROWS))
+
+
+@pytest.mark.parametrize(
+    ("layers", "modules", "imports", "expected"),
+    [
+        (
+            '[["cli"], ["http"], ["transport"], ["__init__"]]',
+            TWO_DOWN,
+            TWO_DOWN_ROWS,
+            [f"R03: cli uses transport, {NOT_NEXT}"],
+        ),
+        (
+            '[["transport"], ["http"], ["cli"], ["__init__"]]',
+            {},
+            BASE_TABLE["imports"],
+            [f"R03: cli uses http, {NOT_NEXT}", f"R03: http uses transport, {NOT_NEXT}"],
+        ),
+        (
+            '[["cli", "http"], ["transport"], ["__init__"]]',
+            {},
+            BASE_TABLE["imports"],
+            [f"R03: cli uses http, {NOT_NEXT}"],
+        ),
+        (
+            '[["cli"], ["http"], ["transport"], ["__init__"]]',
+            TWO_DOWN,
+            BASE_TABLE["imports"],
+            [f"R03: cli uses transport, {NOT_NEXT}"],
+        ),
+    ],
+    ids=["two-down", "upwards", "same-layer", "unlisted-and-wrong-layer"],
+)
+def test_r03_layers_a_use_that_is_not_one_layer_down_fails(
+    tmp_path, layers, modules, imports, expected
+):
+    assert layers_run(tmp_path, layers, modules=modules, imports=imports) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    ("layers", "expected"),
+    [
+        ("[]", ["R03: layers: no layer is declared"]),
+        (
+            '[["cli", "__init__"], [], ["http", "cli"], ["transport", "ghost"]]',
+            [
+                "R03: layers: layer 2 is empty",
+                "R03: layers: cli is in more than one layer",
+                "R03: layers: ghost is not a module",
+            ],
+        ),
+        (
+            '[["cli"], ["http"], ["transport"]]',
+            ["R03: layers: __init__ is in no layer"],
+        ),
+        (
+            '[["cli"], ["http"]]',
+            ["R03: layers: __init__ is in no layer", "R03: layers: transport is in no layer"],
+        ),
+    ],
+    ids=["no-layer", "empty-twice-and-ghost", "init-needs-a-layer", "two-in-no-layer"],
+)
+def test_r03_layers_faults_of_the_order(tmp_path, layers, expected):
+    assert layers_run(tmp_path, layers) == sorted(expected)
+
+
+def test_r03_layers_a_module_in_no_layer_keeps_the_check_of_imports(tmp_path):
+    expected = [
+        "R03: layers: cli is in no layer",
+        "R03: cli imports transport, which its row in imports does not list",
+    ]
+    layers = '[["http"], ["transport"], ["__init__"]]'
+    assert layers_run(tmp_path, layers, modules=TWO_DOWN) == sorted(expected)
+
+
+def test_r03_layers_the_other_checks_of_imports_still_run(tmp_path):
+    imports = {**BASE_TABLE["imports"], "cli": ["http", "transport"]}
+    expected = ["R03: cli lists transport in imports but does not import it"]
+    assert layers_run(tmp_path, GOOD_LAYERS, imports=imports) == expected
+
+
+@pytest.mark.parametrize("layers", ['"x"', '["cli"]', '[["cli"], "http"]', "[[1]]", "{}"])
+def test_r03_layers_of_the_wrong_type_stop_the_check(tmp_path, layers):
+    expected = ["R03: .prumo.toml: layers must be a list of lists of texts"]
+    assert layers_run(tmp_path, layers) == expected
+
+
 # R06
 
 

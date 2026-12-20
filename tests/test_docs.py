@@ -409,7 +409,7 @@ def test_adopt_doc_says_the_checks_need_a_git_work_tree():
 # --- the references folder and the single adopt section ----------------------------------------
 
 LANGUAGES = ["python", "bash", "javascript", "r"]
-WITH_CHECK = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18", "R19"]
+WITH_CHECK = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18", "R19", "R20"]
 OLD_PLACE = re.compile(r"\b(python|bash|javascript)/|\br/(?!\w*\.)|test_r\d\d_\w+\.(sh|mjs|R)\b")
 
 
@@ -529,12 +529,12 @@ def test_adopt_doc_table_header_names_the_columns_and_the_tables():
     header = adopt_table()[0]
     for word in ["version", "lint"]:
         assert word in " ".join(header).lower(), word
-    assert header[-1] == "Tables of R01, R02 and R03 in `.prumo.toml`"
+    assert header[-1] == "Tables of R01, R02, R03 and R20 in `.prumo.toml`"
 
 
 def test_adopt_doc_step_on_the_tables_names_r03_for_every_language_and_r06_for_python():
     step = next(x for x in adopt_text().splitlines() if x.startswith("7. "))
-    assert "tables of R01, R02 and R03" in step
+    assert "tables of R01, R02, R03 and R20" in step
     assert re.search(r"Python repo[^.]*\bR06\b", step), step
     assert "R03 and R06" not in step
 
@@ -960,12 +960,80 @@ def test_readme_table_lists_r19_in_the_docs_group():
     assert catalog_by_id()["R19"]["title"] == "Decisions as rule and reason"
 
 
-def test_the_docs_say_the_catalog_ends_at_r19():
+def test_the_docs_say_the_catalog_ends_at_r20():
     for name in ("RULES.md", "docs/reference.md"):
-        assert "`R01` to `R19`" in doc(name), name
-        assert "`R01` to `R18`" not in doc(name), name
+        assert "`R01` to `R20`" in doc(name), name
+        assert "`R01` to `R19`" not in doc(name), name
 
 
 def test_contributing_names_r19_among_the_rules_prumo_adopts():
     found = [s for s in sentences(contributing_text()) if "adopts" in s and "R07" in s]
     assert found and all("R19" in s for s in found), found
+
+
+# --- R20: the README row, the rule text, and the R example of docs/adopt.md --------------------
+
+
+def test_readme_table_puts_r20_in_the_architecture_group_after_r06():
+    rows = readme_table_rows()[1:]
+    r20 = next((row for row in rows if row[1].startswith("R20 ")), None)
+    assert r20 is not None, rows
+    assert r20 == ["Architecture", "R20 complete S3 contracts", "r"], r20
+    assert rows[rows.index(r20) - 1][1].startswith("R06 "), rows
+
+
+def test_rules_md_r02_names_the_prefixes():
+    body = collapse(rule_sections()["R02"])
+    assert "prefixes" in body
+
+
+def test_rules_md_r03_names_the_layers():
+    body = collapse(rule_sections()["R03"])
+    assert "layers" in body
+
+
+def test_rules_md_r20_names_the_table_and_the_known_limit():
+    body = collapse(rule_sections()["R20"])
+    assert "contracts" in body
+    assert "generics" in body and "classes" in body
+    assert "at the top of a file" in body
+    assert "is a function" in body
+
+
+def r_example():
+    """The parsed TOML of the R example of docs/adopt.md: the one block that holds [prefixes]."""
+    blocks = [b for b in fenced_blocks(adopt_text(), "toml") if "[prefixes]" in b]
+    assert len(blocks) == 1, len(blocks)
+    return tomllib.loads(blocks[0])
+
+
+def test_adopt_doc_r_row_and_python_row_list_the_new_tables():
+    rows = {row[0].strip("`"): " ".join(row) for row in adopt_table()[2:]}
+    for word in ["code", "[owners]", "[modules]", "[prefixes]", "[imports]", "[contracts]"]:
+        assert word in rows["r"], word
+    assert "layers" in rows["r"]
+    assert "layers" in rows["python"]
+
+
+def test_adopt_doc_r_example_parses_and_holds_prefixes_a_contract_and_r20():
+    data = r_example()
+    assert data["language"] == "r"
+    assert "R20" in data["rules"]
+    assert isinstance(data["prefixes"], dict) and data["prefixes"]
+    contracts = data["contracts"]
+    assert isinstance(contracts, dict) and contracts
+    for name, contract in contracts.items():
+        assert isinstance(contract["generics"], list) and contract["generics"], name
+        assert isinstance(contract["classes"], list) and contract["classes"], name
+
+
+def test_adopt_doc_explains_layers_with_an_example_and_the_same_layer_fault():
+    text = collapse(adopt_text())
+    assert "same layer" in text
+    blocks = [b for b in fenced_blocks(adopt_text(), "toml") if "layers" in b]
+    assert blocks, "no toml example of layers"
+    layers = tomllib.loads(blocks[0])["layers"]
+    assert len(layers) >= 2, layers
+    for layer in layers:
+        assert isinstance(layer, list) and layer, layer
+        assert all(isinstance(name, str) for name in layer), layer

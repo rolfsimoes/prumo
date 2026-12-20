@@ -11,7 +11,7 @@ An agent writes code fast. prumo writes the shape of your code in one file, `.pr
 ## Start
 
 ```bash
-git clone --depth 1 --branch v0.11.1 https://github.com/rolfsimoes/prumo.git
+git clone --depth 1 --branch v0.12.0 https://github.com/rolfsimoes/prumo.git
 cd prumo
 python3 -m prumo init ../my-app
 ```
@@ -62,7 +62,7 @@ jobs:
   prumo:
     runs-on: ubuntu-latest
     steps:
-      - uses: rolfsimoes/prumo/check@v0.11.1
+      - uses: rolfsimoes/prumo/check@v0.12.0
         with:
           base-sha: ${{ github.event.pull_request.base.sha }}
 ```
@@ -92,6 +92,7 @@ python3 -m prumo check ../my-app
 | Architecture | R02 information hiding | python, bash, r |
 | Architecture | R03 acyclic dependencies | python, r |
 | Architecture | R06 restricted calls | python |
+| Architecture | R20 complete S3 contracts | r |
 | Site data | R07 no site data (mandatory) | python, bash, javascript, r |
 | Agent files | R08 self-contained (mandatory) | python, bash, javascript, r |
 | Agent files | R18 private tests | python, bash, javascript, r |
