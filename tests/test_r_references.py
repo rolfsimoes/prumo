@@ -5,7 +5,6 @@ the workflow r-checks.yml runs them with R. The other rules run with Python alon
 """
 
 import shutil
-import subprocess
 
 import pytest
 
@@ -16,6 +15,8 @@ from tests.helpers import (
     ref_passes,
     ref_skips,
     reference_env,
+    run_group,
+    run_ok,
 )
 from tests.test_shared_references import IP
 
@@ -140,14 +141,11 @@ def test_r10_runs_from_the_repo_top_whatever_the_current_folder(tmp_path):
 
 def r_has_package(env, name):
     """True when Rscript, with this environment, finds the package."""
-    done = subprocess.run(
+    _, out, _ = run_group(
         ["Rscript", "-e", f'cat(requireNamespace("{name}", quietly = TRUE))'],
-        check=False,
         env=reference_env(".", env_extra=env),
-        capture_output=True,
-        text=True,
     )
-    return done.stdout.strip() == "TRUE"
+    return out.strip() == "TRUE"
 
 
 @needs_r
@@ -200,7 +198,7 @@ def lintr_without_pkgload_env(tmp_path):
     lib.mkdir()
     script = tmp_path / "link.R"
     script.write_text(LINTR_ONLY)
-    subprocess.run(["Rscript", str(script), str(lib)], check=True, capture_output=True)
+    run_ok(["Rscript", str(script), str(lib)])
     empty = tmp_path / "emptylib"
     empty.mkdir()
     return {"R_LIBS": "", "R_LIBS_USER": str(lib), "R_LIBS_SITE": str(empty)}

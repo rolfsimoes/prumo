@@ -48,16 +48,19 @@ def toml(
     top="",
     prefixes=PREFIXES,
     layers=None,
+    common=None,
 ):
     """The text of .prumo.toml for an R sample; a None value leaves the key or table out.
 
-    `layers` is a list of lists; it is a top key, so it comes before the tables.
+    `layers` is a list of lists and `common` a list; both are top keys, so they come first.
     """
     lines = ['language = "r"', 'rules = ["R01", "R02", "R03"]']
     if code is not None:
         lines.append(f"code = {code}")
     if layers is not None:
         lines.append(f"layers = {json.dumps(layers)}")
+    if common is not None:
+        lines.append(f"common = {json.dumps(common)}")
     lines.append(top)
     tables = (
         ("owners", owners),
@@ -106,8 +109,14 @@ def unlisted(rel, line, module, name, owner):
 
 
 def too_far(rel, line, module, name, owner):
-    """The R03 fault of a use that is not in the next layer down."""
-    tail = "which is not in the next layer down"
+    """The R03 fault of a use that is not in its own layer or in the next layer down."""
+    tail = "which is not in its own layer or in the next layer down"
+    return f"R03: {rel}:{line}: {module} uses {name} of {owner}, {tail}"
+
+
+def in_a_layer(rel, line, module, name, owner):
+    """The R03 fault of a common module that uses a module of a layer."""
+    tail = "which is in a layer, and a common module may use only common modules"
     return f"R03: {rel}:{line}: {module} uses {name} of {owner}, {tail}"
 
 
@@ -427,6 +436,137 @@ def test_r02_a_file_that_does_not_parse_gives_its_parse_fault(tmp_path):
     assert len(found) == 1 and found[0].startswith("R02: R/bad.R: does not parse"), out
 
 
+# --- functions made by assign and the like (#37) ----------------------------------------------
+
+
+def made(rel, line, call):
+    """The fault of a call at the top of a file that makes names the rules cannot read."""
+    tail = "makes names that the rules cannot read; write each one as NAME <- function(...)"
+    return f"{rel}:{line}: {call} {tail}"
+
+
+@needs_r
+def test_r03_a_function_made_by_assign_with_a_fixed_name_is_a_definition(tmp_path):
+    files = {
+        "R/rst.R": RST
+        + 'assign("rst_more", function(p) p)\n'
+        + 'assign("rst_top", function(p) p, envir = topenv())\n'
+        + 'delayedAssign("rst_lazy", function(p) p)\n',
+        "R/plan.R": PLAN
+        + "plan_more <- function(p) rst_more(p)\n"
+        + "plan_top <- function(p) rst_top(p)\n"
+        + "plan_lazy <- function(p) rst_lazy(p)\n",
+    }
+    text = toml(imports={"rst": [], "plan": []})
+    faults_are(
+        make_repo(tmp_path, files, text),
+        R03,
+        unlisted("R/plan.R", 1, "plan", "rst_read", "rst"),
+        unlisted("R/plan.R", 2, "plan", "rst_more", "rst"),
+        unlisted("R/plan.R", 3, "plan", "rst_top", "rst"),
+        unlisted("R/plan.R", 4, "plan", "rst_lazy", "rst"),
+    )
+
+
+@needs_r
+def test_r02_names_made_in_a_loop_are_a_fault(tmp_path):
+    rst = RST + 'for (n in c("rst_a", "rst_b")) assign(n, function(p) p)\n'
+    faults_are(make_repo(tmp_path, {"R/rst.R": rst}), R02, "R02: " + made("R/rst.R", 3, "assign"))
+
+
+MAKERS = {
+    "delayedAssign": 'delayedAssign(paste0("rst_", "x"), 1)\n',
+    "makeActiveBinding": 'makeActiveBinding(paste0("rst_", "y"), function() 1, environment())\n',
+    "list2env": "list2env(list(rst_z = function() 1), environment())\n",
+    "assign": 'base::assign(paste0("rst_", "w"), function() 1)\n',
+    "assign ": "assign(...)\n",
+    "makeActiveBinding ": (
+        'for (nm in c("rst_p", "rst_q")) makeActiveBinding(nm, function() 1, environment())\n'
+    ),
+    "assign  ": 'assign(c("rst_a", "rst_b"), function() 1)\n',
+}
+
+
+@needs_r
+@pytest.mark.parametrize(("call", "line"), MAKERS.items(), ids=MAKERS.keys())
+def test_r02_each_call_that_makes_names_at_the_top_is_a_fault(tmp_path, call, line):
+    repo = make_repo(tmp_path, {"R/rst.R": RST + line})
+    faults_are(repo, R02, "R02: " + made("R/rst.R", 3, call.strip()))
+
+
+NO_NAMES = {
+    "data": 'assign("rst_version", "1.0")\n',
+    "own-env": '.rst_env <- new.env()\nassign(paste0("rst_", "k"), 1, envir = .rst_env)\n',
+    "local": 'local({\n  assign(paste0("a", "b"), 1)\n})\n',
+    "fixed-delayed": 'delayedAssign("rst_lazy", 1)\n',
+    "new-env": "e <- list2env(list(a = 1))\n",
+    "fixed-binding": "makeActiveBinding(quote(rst_qb), function() 1, environment())\n",
+    "pos": 'assign(paste0("rst_", "p"), 1, pos = 1)\n',
+    "delayed-other": (
+        '.rst_e <- new.env()\ndelayedAssign(paste0("a", "b"), 1, assign.env = .rst_e)\n'
+    ),
+    "binding-other": (
+        '.rst_e <- new.env()\nmakeActiveBinding(paste0("a", "b"), function() 1, .rst_e)\n'
+    ),
+}
+
+
+@needs_r
+@pytest.mark.parametrize("line", NO_NAMES.values(), ids=NO_NAMES.keys())
+def test_r02_calls_that_make_no_unread_name_of_the_package_are_no_fault(tmp_path, line):
+    ref_passes(make_repo(tmp_path, {"R/rst.R": RST + line}), R02)
+
+
+@needs_r
+def test_r02_the_fault_names_the_line_of_the_call_in_a_block(tmp_path):
+    rst = RST + 'if (TRUE) {\n  x <- 1\n  delayedAssign(paste0("rst_", "x"), 1)\n}\n'
+    faults_are(
+        make_repo(tmp_path, {"R/rst.R": rst}), R02, "R02: " + made("R/rst.R", 5, "delayedAssign")
+    )
+
+
+@needs_r
+def test_r03_assign_into_another_environment_is_no_definition(tmp_path):
+    files = {
+        "R/rst.R": RST
+        + '.rst_env <- new.env()\nassign("rst_more", function(p) p, envir = .rst_env)\n',
+        "R/plan.R": PLAN
+        + 'assign("plan_more", function(p) p, envir = environment())\n'
+        + 'delayedAssign("plan_lazy", function(p) p, assign.env = topenv())\n'
+        + "plan_all <- function(p) plan_more(p) + plan_lazy(p)\n",
+    }
+    text = toml(imports={"rst": [], "plan": []})
+    faults_are(
+        make_repo(tmp_path, files, text), R03, unlisted("R/plan.R", 1, "plan", "rst_read", "rst")
+    )
+
+
+@needs_r
+def test_r02_export_pattern_matches_a_function_made_by_assign(tmp_path):
+    files = {
+        "R/rst.R": RST + 'assign("rst_more", function(p) p)\n',
+        "R/plan.R": PLAN + "plan_more <- function(p) rst_more(p)\n",
+    }
+    ns = 'exportPattern("^rst_[a-z]+$")\nexport(plan_run)\nexport(plan_more)\n'
+    ref_passes(make_repo(tmp_path, files, namespace=ns), R02)
+
+
+@needs_r
+def test_r02_assign_inside_a_function_is_no_fault(tmp_path):
+    rst = RST + 'rst_set <- function(e) assign("x", 1, envir = e)\n'
+    ns = DEFAULT_NS + "export(rst_set)\n"
+    ref_passes(make_repo(tmp_path, {"R/rst.R": rst}, namespace=ns), R02)
+
+
+@needs_r
+def test_r01_and_r03_give_the_same_fault(tmp_path):
+    rst = RST + 'for (n in c("rst_a", "rst_b")) assign(n, function(p) p)\n'
+    repo = make_repo(tmp_path, {"R/rst.R": rst})
+    for name in (R01, R03):
+        rule = name[5:8].upper()
+        assert f"{rule}: " + made("R/rst.R", 3, "assign") in ref_fails(repo, name), name
+
+
 # --- the table [prefixes] ------------------------------------------------------------------------
 
 TWO_NAMES = {"R/plan.R": "plan_run <- function(p) 1\nplan_bad <- function() 2\n"}
@@ -671,12 +811,11 @@ LAYERS = [["top"], ["mid", "peer"], ["low", "deep"]]
 
 
 @needs_r
-def test_r03_layers_a_use_is_right_only_one_layer_down(tmp_path):
+def test_r03_layers_a_use_is_right_in_its_own_layer_or_one_layer_down(tmp_path):
     text = toml(imports=LAYERED_IMPORTS, layers=LAYERS)
     faults_are(
         make_repo(tmp_path, LAYERED, text),
         R03,
-        too_far("R/mid.R", 2, "mid", "peer_run", "peer"),
         too_far("R/top.R", 2, "top", "low_run", "low"),
         too_far("R/top.R", 3, "top", "deep_run", "deep"),
     )
@@ -698,13 +837,13 @@ def test_r03_layers_a_layer_of_two_modules_takes_uses_from_the_layer_above(tmp_p
 LAYER_CASES = {
     "one-down": ([["plan"], ["rst"]], []),
     "upwards": ([["rst"], ["plan"]], [too_far("R/plan.R", 1, "plan", "rst_read", "rst")]),
-    "same-layer": ([["plan", "rst"]], [too_far("R/plan.R", 1, "plan", "rst_read", "rst")]),
+    "same-layer": ([["plan", "rst"]], []),
 }
 
 
 @needs_r
 @pytest.mark.parametrize(("layers", "expected"), LAYER_CASES.values(), ids=LAYER_CASES.keys())
-def test_r03_layers_upwards_and_the_same_layer_fail_also_when_the_row_lists_it(
+def test_r03_layers_upwards_fails_and_the_same_layer_passes_also_when_the_row_lists_it(
     tmp_path, layers, expected
 ):
     repo = make_repo(tmp_path, text=toml(layers=layers))
@@ -712,6 +851,93 @@ def test_r03_layers_upwards_and_the_same_layer_fail_also_when_the_row_lists_it(
         faults_are(repo, R03, *expected)
     else:
         ref_passes(repo, R03)
+
+
+@needs_r
+def test_r03_layers_a_cycle_inside_one_layer_still_fails(tmp_path):
+    text = toml(imports={"rst": ["plan"], "plan": ["rst"]}, layers=[["plan", "rst"]])
+    repo = make_repo(tmp_path, CYCLE_FILES, text)
+    faults_are(repo, R03, "R03: import cycle plan -> rst -> plan")
+
+
+COMMON_FILES = {
+    **NO_DEFAULTS,
+    "R/top.R": "top_run <- function(p) shared_run(p)\n",
+    "R/low.R": "low_run <- function(p) shared_run(p)\n",
+    "R/shared.R": "shared_run <- function(p) p\n",
+}
+COMMON_IMPORTS = {"top": ["shared"], "low": ["shared"], "shared": []}
+
+
+@needs_r
+def test_r03_common_a_module_of_any_layer_may_use_a_common_module(tmp_path):
+    files = {**COMMON_FILES, "R/mid.R": "mid_run <- function(p) p\n"}
+    imports = {**COMMON_IMPORTS, "mid": []}
+    text = toml(imports=imports, layers=[["top"], ["mid"], ["low"]], common=["shared"])
+    ref_passes(make_repo(tmp_path, files, text), R03)
+
+
+@needs_r
+def test_r03_common_a_common_module_may_use_common_modules(tmp_path):
+    files = {
+        **NO_DEFAULTS,
+        "R/top.R": "top_run <- function(p) p\n",
+        "R/shared.R": "shared_run <- function(p) base_run(p)\n",
+        "R/base.R": "base_run <- function(p) p\n",
+    }
+    imports = {"top": [], "shared": ["base"], "base": []}
+    text = toml(imports=imports, layers=[["top"]], common=["shared", "base"])
+    ref_passes(make_repo(tmp_path, files, text), R03)
+
+
+@needs_r
+def test_r03_common_a_common_module_that_uses_a_layer_module_fails(tmp_path):
+    text = toml(layers=[["rst"]], common=["plan"])
+    fault = in_a_layer("R/plan.R", 1, "plan", "rst_read", "rst")
+    faults_are(make_repo(tmp_path, text=text), R03, fault)
+
+
+COMMON_FAULTS = {
+    "needs-layers": (None, ["plan"], ["R03: common: it needs layers"]),
+    "empty-needs-layers": (None, [], ["R03: common: it needs layers"]),
+    "ghost": ([["plan"], ["rst"]], ["ghost"], ["R03: common: ghost is not a module"]),
+    "no-layer-declared": ([], ["plan"], ["R03: layers: no layer is declared"]),
+}
+
+
+@needs_r
+@pytest.mark.parametrize(
+    ("layers", "common", "expected"), COMMON_FAULTS.values(), ids=COMMON_FAULTS.keys()
+)
+def test_r03_common_faults(tmp_path, layers, common, expected):
+    text = toml(layers=layers, common=common)
+    faults_are(make_repo(tmp_path, text=text), R03, *expected)
+
+
+@needs_r
+def test_r03_common_a_module_in_a_layer_and_in_common_is_checked_by_its_row_only(tmp_path):
+    text = toml(imports={"rst": [], "plan": []}, layers=[["plan"], ["rst"]], common=["rst"])
+    faults_are(
+        make_repo(tmp_path, text=text),
+        R03,
+        "R03: layers: rst is in a layer and in common",
+        unlisted("R/plan.R", 1, "plan", "rst_read", "rst"),
+    )
+
+
+@needs_r
+@pytest.mark.parametrize("common", [[], ["rst", "rst"]], ids=["empty", "twice"])
+def test_r03_common_an_empty_list_and_a_name_twice_are_no_fault(tmp_path, common):
+    layers = [["plan"], ["rst"]] if not common else [["plan"]]
+    ref_passes(make_repo(tmp_path, text=toml(layers=layers, common=common)), R03)
+
+
+@needs_r
+@pytest.mark.parametrize("top", ['common = "x"', 'common = ["plan", 1]'])
+def test_r03_common_of_the_wrong_type_stops_the_check(tmp_path, top):
+    msg = "R03: .prumo.toml: common must be a list of texts"
+    text = toml(layers=[["plan"], ["rst"]], top=top)
+    faults_are(make_repo(tmp_path, text=text), R03, msg)
 
 
 CYCLE_FILES = {
@@ -1063,7 +1289,7 @@ def test_the_catalog_lists_r_for_r01_r02_and_r03():
     rules = {r["id"]: r for r in tomllib.loads((ROOT / "rules.toml").read_text())["rule"]}
     assert "r" in rules["R01"]["languages"]
     assert "r" in rules["R02"]["languages"]
-    assert sorted(rules["R03"]["languages"]) == ["python", "r"]
+    assert "r" in rules["R03"]["languages"]
 
 
 def test_the_runner_has_an_r_check_for_r01_r02_and_r03(tmp_path):

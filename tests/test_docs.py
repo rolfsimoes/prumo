@@ -105,7 +105,6 @@ def test_reference_says_prumo_has_three_roles_and_no_file_serves_two():
 
 def test_reference_says_the_private_folder_is_only_the_private_circuit():
     body = " ".join(section("docs/reference.md", "Roles").split())
-    assert "`.prumo/check`" in body
     assert "`.prumo/tests/`" in body
     assert "mirror" in body and "leaves out" in body or "drops" in body
 
@@ -144,9 +143,11 @@ def test_rules_md_mandatory_equals_the_catalog():
         assert ("Mandatory: yes" in sections[rule["id"]]) == rule["mandatory"], rule["id"]
 
 
-def test_r15_says_the_tag_wiring_is_not_checked_yet():
+def test_r15_is_about_the_tag_and_the_version_and_names_no_workflow():
     body = " ".join(rule_sections()["R15"].split())
-    assert "not checked yet" in body or "not yet" in body
+    assert "--tag" in body and "version" in body
+    for gone in ["check.yml", "bot-flow"]:
+        assert gone not in body, gone
 
 
 def test_adopt_doc_names_package_needs_and_not_the_copy_model():
@@ -179,13 +180,32 @@ def test_rules_md_r16_defines_the_step_before_the_cases():
     assert "A MAJOR step is MAJOR + 1 with MINOR and PATCH 0" in rule
 
 
-def test_adopt_doc_says_the_check_script_runs_the_full_suite_and_the_private_tests():
-    text = " ".join(adopt_text().split())
-    paragraphs = [" ".join(p.split()) for p in adopt_text().split("\n\n")]
-    assert text
-    found = [p for p in paragraphs if ".prumo/check" in p and "full suite" in p]
-    assert found
-    assert any("private tests" in p for p in found)
+def test_adopt_doc_says_r18_runs_the_private_tests_and_asks_for_no_check_script():
+    text = adopt_text()
+    paragraphs = [" ".join(p.split()) for p in text.split("\n\n")]
+    assert [p for p in paragraphs if "R18" in p and "`.prumo/tests/`" in p and "runs" in p]
+    assert "Write `.prumo/check`" not in text
+    assert not [p for p in paragraphs if ".prumo/check" in p and "leftover" not in p], paragraphs
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/adopt.md", "docs/reference.md"])
+def test_a_public_doc_names_the_check_script_only_as_a_leftover(name):
+    for sentence in sentences(doc(name)):
+        if ".prumo/check" in sentence:
+            assert "leftover" in sentence, sentence
+
+
+def test_adopt_doc_names_the_key_private():
+    assert "`private`" in adopt_text()
+
+
+def test_the_rule_texts_name_no_tool_of_the_fork_flow():
+    # prumo knows the files of a fork flow only from the declaration of a repo.
+    gone = ["bot" + "-flow", "sync" + "-fork", "upstream" + "-pr", "mirror" + ".yml"]
+    sections = rule_sections()
+    for rule, body in sections.items():
+        for word in gone:
+            assert word not in body, (rule, word)
 
 
 def test_contributing_does_not_place_the_checker_on_prumo_in_test_lint():
@@ -409,7 +429,21 @@ def test_adopt_doc_says_the_checks_need_a_git_work_tree():
 # --- the references folder and the single adopt section ----------------------------------------
 
 LANGUAGES = ["python", "bash", "javascript", "r"]
-WITH_CHECK = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18", "R19", "R20"]
+WITH_CHECK = [
+    "R01",
+    "R02",
+    "R03",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R15",
+    "R16",
+    "R18",
+    "R19",
+    "R20",
+]
 OLD_PLACE = re.compile(r"\b(python|bash|javascript)/|\br/(?!\w*\.)|test_r\d\d_\w+\.(sh|mjs|R)\b")
 
 
@@ -529,14 +563,14 @@ def test_adopt_doc_table_header_names_the_columns_and_the_tables():
     header = adopt_table()[0]
     for word in ["version", "lint"]:
         assert word in " ".join(header).lower(), word
-    assert header[-1] == "Tables of R01, R02, R03 and R20 in `.prumo.toml`"
+    assert header[-1] == "Tables of R01, R02, R03, R06 and R20 in `.prumo.toml`"
 
 
-def test_adopt_doc_step_on_the_tables_names_r03_for_every_language_and_r06_for_python():
+def test_adopt_doc_step_on_the_tables_names_the_tables_of_every_language():
+    # R01, R02, R03 and R06 check every language since 0.13.0; R20 is for R.
     step = next(x for x in adopt_text().splitlines() if x.startswith("7. "))
-    assert "tables of R01, R02, R03 and R20" in step
-    assert re.search(r"Python repo[^.]*\bR06\b", step), step
-    assert "R03 and R06" not in step
+    assert "tables of R01, R02, R03, R06 and R20" in step
+    assert "Python repo also puts" not in step
 
 
 def test_rules_md_r02_rule_line_says_a_private_name_starts_with_a_dot_in_r():
@@ -620,11 +654,16 @@ def test_readme_start_has_a_yaml_caller_and_a_toml_declaration():
     start = section("README.md", "Start")
     assert any("uses: rolfsimoes/prumo/check@v" in b for b in fenced_blocks(start, "yaml"))
     assert any("language =" in b for b in fenced_blocks(start, "toml"))
-    assert ".prumo/check" in start
+    assert "git+https://github.com/rolfsimoes/prumo@v" in start
+    assert "PyPI" not in start
+
+
+def test_readme_names_the_rule_command():
+    assert "prumo rule R" in doc("README.md")
 
 
 def test_readme_see_it_work_names_the_local_command():
-    assert "python3 -m prumo check" in section("README.md", "See it work")
+    assert "prumo check" in section("README.md", "See it work")
 
 
 def test_readme_what_it_checks_links_rules_md():
@@ -634,7 +673,15 @@ def test_readme_what_it_checks_links_rules_md():
 
 
 @pytest.mark.parametrize(
-    "target", ["docs/adopt.md", "docs/reference.md", "RULES.md", "CONTRIBUTING.md", "LICENSE"]
+    "target",
+    [
+        "docs/adopt.md",
+        "docs/reference.md",
+        "docs/llms-blind-test.md",
+        "RULES.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+    ],
 )
 def test_readme_links_the_doc(target):
     assert f"]({target})" in doc("README.md")
@@ -664,7 +711,6 @@ def test_contributing_has_the_title_and_the_check_content():
     assert text.startswith("# Contributing\n")
     body = collapse(text)
     assert "python3 -m pytest tests" in body
-    assert ".prumo/check" in body
     assert "python3 -m prumo check ." in body
     assert "task runner" in body
 
@@ -703,7 +749,14 @@ def unwrapped_faults(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["README.md", "docs/adopt.md", "docs/reference.md", "CONTRIBUTING.md"]
+    "name",
+    [
+        "README.md",
+        "docs/adopt.md",
+        "docs/reference.md",
+        "docs/llms-blind-test.md",
+        "CONTRIBUTING.md",
+    ],
 )
 def test_docs_hold_no_hand_wrapped_prose(name):
     assert unwrapped_faults(name) == []
@@ -932,8 +985,9 @@ def test_readme_start_begins_with_the_init_command():
 def test_adopt_doc_says_init_writes_the_files_and_the_steps_stay_by_hand():
     text = adopt_text()
     assert "python3 -m prumo init" in text
-    found = [s for s in sentences(text) if "init" in s and ".prumo/check" in s]
+    found = [s for s in sentences(text) if "init" in s and "prumo.yml" in s]
     assert found
+    assert not [s for s in sentences(text) if "init" in s and ".prumo/check" in s]
     assert any(".prumo.toml" in s and "prumo.yml" in s and "AGENTS.md" in s for s in found)
     assert "by hand" in " ".join(text.split())
     assert "1. Write `.prumo.toml`" in text
@@ -987,9 +1041,15 @@ def test_rules_md_r02_names_the_prefixes():
     assert "prefixes" in body
 
 
-def test_rules_md_r03_names_the_layers():
+def test_rules_md_and_the_adopt_doc_say_how_an_r_function_is_read():
+    for body in (collapse(rule_sections()["R02"]), collapse(adopt_text())):
+        assert "assign" in body and "list2env" in body, body[:200]
+
+
+def test_rules_md_r03_names_the_layers_and_common():
     body = collapse(rule_sections()["R03"])
     assert "layers" in body
+    assert "common" in body
 
 
 def test_rules_md_r20_names_the_table_and_the_known_limit():
@@ -1013,6 +1073,8 @@ def test_adopt_doc_r_row_and_python_row_list_the_new_tables():
         assert word in rows["r"], word
     assert "layers" in rows["r"]
     assert "layers" in rows["python"]
+    assert "common" in rows["r"]
+    assert "common" in rows["python"]
 
 
 def test_adopt_doc_r_example_parses_and_holds_prefixes_a_contract_and_r20():
@@ -1027,9 +1089,9 @@ def test_adopt_doc_r_example_parses_and_holds_prefixes_a_contract_and_r20():
         assert isinstance(contract["classes"], list) and contract["classes"], name
 
 
-def test_adopt_doc_explains_layers_with_an_example_and_the_same_layer_fault():
+def test_adopt_doc_explains_layers_with_an_example_and_the_same_layer_use():
     text = collapse(adopt_text())
-    assert "same layer" in text
+    assert "may use modules of the same layer and of the next layer down" in text
     blocks = [b for b in fenced_blocks(adopt_text(), "toml") if "layers" in b]
     assert blocks, "no toml example of layers"
     layers = tomllib.loads(blocks[0])["layers"]
@@ -1037,6 +1099,9 @@ def test_adopt_doc_explains_layers_with_an_example_and_the_same_layer_fault():
     for layer in layers:
         assert isinstance(layer, list) and layer, layer
         assert all(isinstance(name, str) for name in layer), layer
+    common = tomllib.loads(blocks[0]).get("common")
+    assert isinstance(common, list) and common, "no common in the example of layers"
+    assert all(isinstance(name, str) for name in common), common
 
 
 def test_adopt_doc_shows_the_release_step_of_check_yml():
@@ -1049,11 +1114,34 @@ def test_adopt_doc_shows_the_release_step_of_check_yml():
     assert "no rule is checked in a release" in collapse(adopt_text())
 
 
-def test_the_check_script_of_the_readme_is_the_one_that_init_writes():
-    """The lines of the script of the README, in its order, are lines of the template."""
+def test_the_readme_shows_no_check_script():
     blocks = [b for b in fenced_blocks(doc("README.md"), "bash") if 'cd "$(dirname' in b]
-    assert len(blocks) == 1, blocks
-    shown = [x for x in blocks[0].splitlines() if x.strip() and not x.startswith("#")]
-    wanted = iter((ROOT / "templates" / "check-python").read_text().splitlines())
-    assert "unset CDPATH" in shown
-    assert all(line in wanted for line in shown), shown
+    assert blocks == [], blocks
+
+
+# --- the blind test of llms.txt ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        "never writes the questions",
+        "reads the whole project",
+        "only `llms.txt` and the questions",
+        "a session of its own",
+        "no copy of the repo",
+        "content",
+        "pointer",
+        "checker",
+        "new reader",
+        "no answer key",
+        "deep",
+    ],
+)
+def test_the_blind_test_doc_holds_each_point_of_the_procedure(point):
+    assert point in " ".join(doc("docs/llms-blind-test.md").split()), point
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/adopt.md"])
+def test_a_doc_promises_no_pypi_package_yet(name):
+    assert "PyPI" not in doc(name)

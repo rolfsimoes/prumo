@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from tests.helpers import ROOT
+from tests.helpers import ROOT, run_group
 
 CHECK_YML = ROOT / ".github" / "workflows" / "check.yml"
 
@@ -96,12 +96,81 @@ def test_r_checks_workflow_has_its_name_and_the_old_file_is_gone():
 
 def test_r_checks_workflow_runs_on_pull_requests_only():
     text = R_WORKFLOW.read_text()
-    assert re.search(r"^on:\n  pull_request:\n\n", text, flags=re.MULTILINE)
+    assert re.search(r"^on:\n  pull_request:\n", text, flags=re.MULTILINE)
+    assert "push:" not in text and "schedule:" not in text
+
+
+# The R checks run unless every changed path is one that never needs them (#42). The workflow always
+# starts, so the check reports, as "skipped" when it is not needed; a script decides.
+NEEDS_R = ROOT / ".github" / "scripts" / "needs-r-checks.sh"
+
+
+def needs_r(*paths):
+    """What the script prints for these changed paths, one a line."""
+    code, out, err = run_group(["bash", str(NEEDS_R)], input="".join(f"{p}\n" for p in paths))
+    assert code == 0, err
+    return out.strip()
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["README.md"],
+        ["RULES.md", "docs/adopt.md"],
+        ["llms.txt", "LICENSE"],
+        [".github/dependabot.yml"],
+        ["docs/a b/c.md"],
+    ],
+)
+def test_paths_that_never_need_the_r_checks_skip_them(paths):
+    assert needs_r(*paths) == "false"
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["prumo/__main__.py"],
+        ["references/architecture.py"],
+        ["tests/test_docs.py"],
+        ["templates/prumo.yml"],
+        ["rules.toml"],
+        ["pyproject.toml"],
+        [".prumo/tests/test_consumer.py"],
+        [".github/workflows/r-checks.yml"],
+        [".github/scripts/needs-r-checks.sh"],
+        ["references/notes.md"],
+        ["README.md", "prumo/init.py"],
+        [],
+    ],
+    ids=lambda p: ",".join(p) or "none",
+)
+def test_any_other_change_or_no_list_runs_the_r_checks(paths):
+    assert needs_r(*paths) == "true"
+
+
+def test_r_checks_workflow_always_starts_and_a_first_job_decides():
+    import yaml
+
+    data = yaml.safe_load(R_WORKFLOW.read_text())
+    assert data[True] == {"pull_request": None}, data[True]
+    jobs = data["jobs"]
+    assert list(jobs) == ["changes", "r-checks"], list(jobs)
+    assert jobs["r-checks"]["needs"] == "changes"
+    # Any value but "false", an empty one included, runs the R tests.
+    assert jobs["r-checks"]["if"] == "needs.changes.outputs.r != 'false'"
+    run = "\n".join(step.get("run", "") for step in jobs["changes"]["steps"])
+    assert "bash .github/scripts/needs-r-checks.sh" in run
+    # A failed read of the changed files, or more files than the API lists, runs the R checks.
+    assert 'echo "r=true"' in run and "CHANGED" in run and "3000" in run
+    # The old path of a renamed file counts, and a name with a line end runs the tests.
+    assert ".previous_filename // empty" in run and 'test("\\n")' in run
+    assert data.get("permissions") == {"contents": "read"}, data.get("permissions")
+    assert jobs["changes"]["permissions"] == {"contents": "read", "pull-requests": "read"}
 
 
 def test_r_checks_workflow_only_reads_the_repo():
     text = R_WORKFLOW.read_text()
-    assert re.search(r"^permissions:\n  contents: read$", text, flags=re.MULTILINE)
+    assert re.search(r"^permissions:\n  contents: read\n\n", text, flags=re.MULTILINE)
     assert "persist-credentials: false" in text
 
 
@@ -109,7 +178,8 @@ def test_r_checks_workflow_is_only_for_the_r_tests():
     text = R_WORKFLOW.read_text()
     assert "R10" in text
     assert len(re.findall(r"python3 -m pytest", text)) == 1
-    assert "bash" not in text.lower().replace("/bin/bash", "")
+    # One bash call: the script that decides if the R tests are needed.
+    assert text.lower().count("bash") == 1 and "bash .github/scripts/needs-r-checks.sh" in text
 
 
 def test_r_checks_workflow_runs_the_r20_contracts_test_in_its_last_step():

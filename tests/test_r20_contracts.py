@@ -189,6 +189,25 @@ def test_a_file_that_does_not_parse_gives_only_its_parse_fault(tmp_path):
 
 
 @needs_r
+def test_a_generic_made_by_assign_is_a_generic(tmp_path):
+    code = (OP_CLEAN + GEO_CLEAN).replace(".op_val.eval <- function(x, ...) 4\n", "")
+    made = code.replace(
+        '.op_val <- function(x, ...) UseMethod(".op_val")',
+        'assign(".op_val", function(x, ...) UseMethod(".op_val"))',
+    )
+    plain = faults(make_repo(tmp_path / "a", code))
+    assert plain and faults(make_repo(tmp_path / "b", made)) == plain
+
+
+@needs_r
+def test_methods_made_in_a_loop_are_a_fault(tmp_path):
+    loop = 'for (k in c("build", "eval")) assign(paste0(".op_new.", k), function(x, ...) 1)\n'
+    repo = make_repo(tmp_path, **{"R/more.R": loop})
+    tail = "makes names that the rules cannot read; write each one as NAME <- function(...)"
+    assert faults(repo) == [f"R20: R/more.R:1: assign {tail}"]
+
+
+@needs_r
 def test_a_missing_namespace_is_one_fault(tmp_path):
     repo = make_repo(tmp_path, FAULTY, None, FAULTY_TOML)
     assert faults(repo) == ["R20: NAMESPACE is missing"]

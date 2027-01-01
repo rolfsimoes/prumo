@@ -1,9 +1,9 @@
-"""Adopt prumo in a repo: python3 -m prumo init DIR [--language LANGUAGE].
+"""Adopt prumo in a repo: prumo init [DIR] [--language LANGUAGE].
 
-It writes the files a repo needs, only the ones that are missing: .prumo.toml, .prumo/check (from
-templates/check-<language>) and .github/workflows/prumo.yml (from templates/prumo.yml, with the
-tag of this prumo). It also adds a short marked section (templates/agents-section.md) to AGENTS.md,
-so that an agent that opens the repo knows prumo is there. When AGENTS.md changes, it creates
+It writes the files a repo needs, only the ones that are missing: .prumo.toml and
+.github/workflows/prumo.yml (from templates/prumo.yml, with the tag of this prumo). It also adds
+a short marked section (templates/agents-section.md) to AGENTS.md, so that an agent that opens
+the repo knows prumo is there. When AGENTS.md changes, it creates
 CLAUDE.md with `@AGENTS.md` when that file is missing, and adds a link to AGENTS.md at the end of
 llms.txt when that file exists.
 
@@ -24,7 +24,6 @@ import re
 import sys
 
 DECLARATION = ".prumo.toml"
-CHECK = ".prumo/check"
 CALLER = ".github/workflows/prumo.yml"
 RELEASE_CHECK = ".github/workflows/check.yml"
 AGENTS = "AGENTS.md"
@@ -240,17 +239,15 @@ def plan_caller_note(repo):
 
 def make(repo, language, version, templates):
     """The plan: a list of (path, bytes to write or None, mode), and the message lines."""
-    for rel in (DECLARATION, CHECK, CALLER):
+    for rel in (DECLARATION, CALLER):
         check_target(repo, rel)
     section = (templates / "agents-section.md").read_bytes().rstrip(b"\n")
     text = DECLARATION_TEXT.format(language=language).encode()
-    script = (templates / f"check-{language}").read_bytes()
     caller = (templates / "prumo.yml").read_bytes().replace(b"vX.Y.Z", f"v{version}".encode())
     plan = [
         (rel, None if (repo / rel).exists() else data, mode)
         for rel, data, mode in (
             (DECLARATION, text, None),
-            (CHECK, script, 0o755),
             (CALLER, caller, None),
         )
     ]

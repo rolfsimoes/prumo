@@ -7,8 +7,9 @@ defines. A call of an S3 method is not a use of the module that defines it. The 
 uses equal its row in [imports]. A fault of a use names its file, line and function.
 
 The optional key `layers` lists the layers of a Python or R repo, from the top to the bottom, each
-a list of modules. Then a module uses only modules of the next layer down: a use two layers down,
-upwards or inside one layer is a fault, also when [imports] lists it.
+a list of modules. Then a module uses only modules of its own layer and of the next layer down: a
+use two layers down or upwards is a fault, also when [imports] lists it. The optional key `common`,
+beside `layers`, lists the modules that any layer may use, and that use only common modules.
 """
 
 import architecture as arch
@@ -19,7 +20,9 @@ pytestmark = pytest.mark.unit
 
 RULE = "R03"
 NOT_LISTED = "which its row in imports does not list"
-NOT_NEXT_LAYER = "which is not in the next layer down"
+NOT_NEXT_LAYER = "which is not in its own layer or in the next layer down"
+NOT_COMMON = "which is in a layer, and a common module may use only common modules"
+COMMON = 0  # the place of a common module; the layers count from 1
 
 
 def cycles(graph):
@@ -45,21 +48,25 @@ def cycles(graph):
 
 
 def check_layers_type(table):
-    """Raise a TableError when `layers` is present and is not a list of lists of texts."""
+    """Raise a TableError when `layers` or `common` is present and has the wrong type."""
     layers = table.get("layers", [])
     if not isinstance(layers, list) or not all(
         isinstance(layer, list) and all(isinstance(x, str) for x in layer) for layer in layers
     ):
         raise arch.TableError(f"{RULE}: {arch.TABLE_FILE}: layers must be a list of lists of texts")
+    common = table.get("common", [])
+    if not isinstance(common, list) or not all(isinstance(x, str) for x in common):
+        raise arch.TableError(f"{RULE}: {arch.TABLE_FILE}: common must be a list of texts")
 
 
 def layer_order(table, modules):
-    """(module -> the number of its layer, faults of the order); layer 1 is the top one.
+    """(module -> its place, faults of the order); the place is the number of its layer, 1 on top.
 
-    A module in no layer, or in more than one, has no number. With no `layers` no module has one.
+    A module of `common` has the place COMMON. A module in no place, or in more than one, has no
+    number. With no `layers` no module has one.
     """
     if "layers" not in table:
-        return {}, []
+        return {}, [f"{RULE}: common: it needs layers"] if "common" in table else []
     layers = table["layers"]
     if not layers:
         return {}, [f"{RULE}: layers: no layer is declared"]
@@ -67,23 +74,33 @@ def layer_order(table, modules):
     for number, layer in enumerate(layers, 1):
         for name in set(layer):
             places.setdefault(name, []).append(number)
+    common = set(table.get("common", []))
     faults = [f"{RULE}: layers: layer {n} is empty" for n, x in enumerate(layers, 1) if not x]
     for name in modules:
         if name not in places:
-            faults.append(f"{RULE}: layers: {name} is in no layer")
-        elif len(places[name]) > 1:
+            if name not in common:
+                faults.append(f"{RULE}: layers: {name} is in no layer")
+            continue
+        if len(places[name]) > 1:
             faults.append(f"{RULE}: layers: {name} is in more than one layer")
-    faults += [
-        f"{RULE}: layers: {name} is not a module" for name in sorted(places) if name not in modules
-    ]
+        if name in common:
+            faults.append(f"{RULE}: layers: {name} is in a layer and in common")
+    for key, names in (("layers", places), ("common", common)):
+        faults += [
+            f"{RULE}: {key}: {name} is not a module" for name in sorted(set(names) - set(modules))
+        ]
+    for name in common:
+        places.setdefault(name, []).append(COMMON)
     return {name: found[0] for name, found in places.items() if len(found) == 1}, faults
 
 
-def breaks_order(layer_of, user, used):
-    """True when both modules have a layer and the used one is not in the next layer down."""
-    if user not in layer_of or used not in layer_of:
-        return False
-    return layer_of[used] != layer_of[user] + 1
+def order_fault(layer_of, user, used):
+    """Why the order bars this use, or None; it bars nothing when one of the two has no place."""
+    if user not in layer_of or used not in layer_of or layer_of[used] == COMMON:
+        return None
+    if layer_of[user] == COMMON:
+        return NOT_COMMON
+    return None if layer_of[used] - layer_of[user] in (0, 1) else NOT_NEXT_LAYER
 
 
 def python_table():
@@ -145,8 +162,8 @@ def r_faults():
             used[module].update(owners)
             for owner in owners:
                 use = f"{RULE}: {rel}:{line}: {module} uses {name} of {owner}"
-                if breaks_order(layer_of, module, owner):
-                    use_faults.append(f"{use}, {NOT_NEXT_LAYER}")
+                if why := order_fault(layer_of, module, owner):
+                    use_faults.append(f"{use}, {why}")
                 elif module in imports and owner not in imports[module]:
                     use_faults.append(f"{use}, {NOT_LISTED}")
     if not namespace["broken"]:  # with a broken one, a call of a method looks like a use
@@ -161,8 +178,103 @@ def r_faults():
     return faults
 
 
+def check_imports_type(table):
+    """Raise a TableError when [imports] is missing or is not a table of lists of texts."""
+    if "imports" not in table:
+        raise arch.TableError(f"{RULE}: {arch.TABLE_FILE}: missing key imports")
+    if not isinstance(table["imports"], dict):
+        raise arch.TableError(f"{RULE}: {arch.TABLE_FILE}: imports must be a table")
+    bad = [
+        f"{RULE}: {arch.TABLE_FILE}: imports.{key} must be a list of texts"
+        for key, row in table["imports"].items()
+        if not isinstance(row, list) or not all(isinstance(x, str) for x in row)
+    ]
+    if bad:
+        raise arch.TableError("\n".join(bad))
+    check_layers_type(table)
+
+
+def bash_table():
+    """The tables of a bash repo for R03."""
+    table = arch.load_shell_table(RULE, lists=("code",))
+    check_imports_type(table)
+    return table
+
+
+def js_imports_table():
+    """The tables of a JavaScript repo for R03."""
+    table = arch.js_table(RULE)
+    check_imports_type(table)
+    return table
+
+
+def uses_of_bash(table):
+    """(modules, uses): each module to [(file, line, used module)] of its file."""
+    files = arch.code_files(table)
+    uses = {rel: [(rel, n, t) for n, t in arch.bash_sources(table, rel)] for rel in files}
+    return files, uses
+
+
+def uses_of_js(table):
+    """(modules, uses): each module name to [(file, line, used module)] of its file."""
+    by_name = arch.js_modules(table)
+    uses = {}
+    for name, rel in by_name.items():
+        uses[name] = [
+            (rel, line, target)
+            for line, spec in arch.js_imports(rel)
+            if (target := arch.js_resolve(rel, spec, by_name))
+        ]
+    return sorted(by_name), uses
+
+
+def module_faults(table, modules, uses):
+    """The faults of a bash or JavaScript repo: [imports] against the modules, uses and cycles."""
+    imports = table["imports"]
+    faults = [
+        f"{RULE}: {m} is a module with no row in imports" for m in modules if m not in imports
+    ]
+    faults += [
+        f"{RULE}: imports has a row for {m}, which is not a module"
+        for m in imports
+        if m not in modules
+    ]
+    layer_of, order_faults = layer_order(table, modules)
+    faults += order_faults
+    used = {m: set() for m in modules}
+    for module in modules:
+        for rel, line, target in sorted(uses[module], key=lambda u: (u[0], u[1], u[2])):
+            if target == module:
+                continue
+            used[module].add(target)
+            use = f"{RULE}: {rel}:{line}: {module} uses {target}"
+            if why := order_fault(layer_of, module, target):
+                faults.append(f"{use}, {why}")
+            elif module in imports and target not in imports[module]:
+                faults.append(f"{use}, {NOT_LISTED}")
+    faults += [
+        f"{RULE}: {m} lists {t} in imports but does not import it"
+        for m in modules
+        if m in imports
+        for t in sorted(set(imports[m]) - used[m])
+    ]
+    faults += [f"{RULE}: import cycle {' -> '.join(c)}" for c in cycles(imports)]
+    return faults
+
+
 @arch.clean_faults
 def test_the_modules_are_the_ones_in_the_table():
+    if language() in ("bash", "javascript"):
+        if language() == "bash":
+            table = bash_table()
+            modules, uses = uses_of_bash(table)
+        else:
+            table = js_imports_table()
+            modules, uses = uses_of_js(table)
+        faults = module_faults(table, modules, uses)
+        if faults:
+            pytest.fail("\n".join(faults), pytrace=False)
+        return
     if language() == "r":
         faults = r_faults()
         if faults:
@@ -190,8 +302,8 @@ def test_the_modules_are_the_ones_in_the_table():
 
 @arch.clean_faults
 def test_internal_imports_are_relative_and_exist():
-    if language() == "r":
-        return  # the first test checks an R repo, with one Rscript run
+    if language() in ("r", "bash", "javascript"):
+        return  # the first test checks a repo that is not Python
     table = python_table()
     folder = arch.package_dir(RULE, table)
     modules = arch.module_names(folder)
@@ -207,21 +319,21 @@ def test_internal_imports_are_relative_and_exist():
 
 @arch.clean_faults
 def test_internal_imports_equal_the_table():
-    if language() == "r":
-        return  # the first test checks an R repo, with one Rscript run
+    if language() in ("r", "bash", "javascript"):
+        return  # the first test checks a repo that is not Python
     table = python_table()
     folder = arch.package_dir(RULE, table)
     modules = arch.module_names(folder)
     layer_of, faults = layer_order(table, modules)
     for name in modules:
         used = arch.facts(arch.parse(RULE, folder, name), table["package"], modules)["internals"]
-        wrong = {t for t in used if breaks_order(layer_of, name, t)}
-        faults += [f"{RULE}: {name} uses {t}, {NOT_NEXT_LAYER}" for t in sorted(wrong)]
+        wrong = {t: why for t in used if (why := order_fault(layer_of, name, t))}
+        faults += [f"{RULE}: {name} uses {t}, {wrong[t]}" for t in sorted(wrong)]
         if name not in table["imports"]:
             continue
         listed = set(table["imports"][name])
         faults += [
-            f"{RULE}: {name} imports {t}, {NOT_LISTED}" for t in sorted(used - listed - wrong)
+            f"{RULE}: {name} imports {t}, {NOT_LISTED}" for t in sorted(used - listed - set(wrong))
         ]
         faults += [
             f"{RULE}: {name} lists {t} in imports but does not import it"
@@ -232,8 +344,8 @@ def test_internal_imports_equal_the_table():
 
 @arch.clean_faults
 def test_the_table_has_no_import_cycle():
-    if language() == "r":
-        return  # the first test checks an R repo, with one Rscript run
+    if language() in ("r", "bash", "javascript"):
+        return  # the first test checks a repo that is not Python
     table = python_table()
     found = cycles(table["imports"])
     assert not found, "\n".join(f"{RULE}: import cycle {' -> '.join(c)}" for c in found)
@@ -241,8 +353,8 @@ def test_the_table_has_no_import_cycle():
 
 @arch.clean_faults
 def test_sister_packages_are_imported_as_declared():
-    if language() == "r":
-        return  # the first test checks an R repo, with one Rscript run
+    if language() in ("r", "bash", "javascript"):
+        return  # the first test checks a repo that is not Python
     table = python_table()
     folder = arch.package_dir(RULE, table)
     modules = arch.module_names(folder)

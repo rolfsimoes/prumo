@@ -3,7 +3,6 @@
 import json
 import re
 import shutil
-import subprocess
 import sys
 
 import pytest
@@ -17,6 +16,8 @@ from tests.helpers import (
     make_package,
     make_r_repo,
     reference_env,
+    run_group,
+    run_ok,
     run_ref,
     write,
 )
@@ -29,11 +30,9 @@ def test_a_python_reference_runs_from_any_folder_and_reads_the_sample(tmp_path):
     elsewhere.mkdir()
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     cmd.append(str(REFERENCES / "test_r07_no_site_data.py"))
-    done = subprocess.run(
-        cmd, check=False, cwd=elsewhere, env=reference_env(pkg), capture_output=True, text=True
-    )
-    out = done.stdout + done.stderr
-    assert done.returncode == 1, out
+    code, out, err = run_group(cmd, cwd=elsewhere, env=reference_env(pkg))
+    out += err
+    assert code == 1, out
     assert "docs/a.txt:1" in out
 
 
@@ -89,10 +88,7 @@ def py_listing(repo):
         " print('\\n'.join(sorted(p.relative_to(root).as_posix() for p in m['repo_files']('R07'))))"
     )
     cmd = [sys.executable, "-I", "-c", code, str(REFERENCES / "files.py")]
-    done = subprocess.run(
-        cmd, cwd=repo, env=reference_env(repo), capture_output=True, text=True, check=True
-    )
-    return done.stdout.splitlines()
+    return run_ok(cmd, cwd=repo, env=reference_env(repo)).splitlines()
 
 
 def test_list_with_git_is_what_git_gives(tmp_path):
@@ -112,11 +108,9 @@ def test_the_python_list_needs_a_rule_id(tmp_path, function):
     repo = list_repo(tmp_path, "git")
     code = f"import runpy, sys; m = runpy.run_path(sys.argv[1]); m['{function}']()"
     cmd = [sys.executable, "-I", "-c", code, str(REFERENCES / "files.py")]
-    done = subprocess.run(
-        cmd, cwd=repo, env=reference_env(repo), capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 1
-    assert "TypeError" in done.stderr
+    code, _, err = run_group(cmd, cwd=repo, env=reference_env(repo))
+    assert code == 1
+    assert "TypeError" in err
 
 
 def private_package(tmp_path, mode, extra=None):
@@ -171,15 +165,6 @@ def test_lint_format_violation_fails(tmp_path):
     code, out = run_ref(pkg, "test_r10_lint.py")
     assert code == 1, out
     assert "failed" in out
-
-
-def test_lint_fails_when_ruff_is_missing(tmp_path):
-    pkg = make_package(tmp_path, "git", {"pkg_mod.py": "x = 1\n"})
-    write(tmp_path, "hide/ruff/__init__.py", "raise ModuleNotFoundError('ruff is hidden')\n")
-    env = {"PYTHONPATH": str(tmp_path / "hide")}
-    code, out = run_ref(pkg, "test_r10_lint.py", env_extra=env)
-    assert code == 1, out
-    assert "skipped" not in out
 
 
 def test_release_tag_message_shows_the_expected_tag(tmp_path):
@@ -835,7 +820,8 @@ def test_r03_sister_package_row_entry_outside_modules_fails(tmp_path):
 
 # R03, the layer order. The sample uses: cli -> http -> transport; __init__ uses nothing.
 
-NOT_NEXT = "which is not in the next layer down"
+NOT_NEXT = "which is not in its own layer or in the next layer down"
+IN_A_LAYER = "which is in a layer, and a common module may use only common modules"
 TWO_DOWN = {"cli": "from .http import get\nfrom . import transport\n"}
 TWO_DOWN_ROWS = {**BASE_TABLE["imports"], "cli": ["http", "transport"]}
 
@@ -850,9 +836,16 @@ def r03_lines(out):
     return found
 
 
-def layers_run(tmp_path, layers, **kwargs):
-    """Run R03 on the sample with a `layers` key; return its sorted fault lines (code 1 only)."""
-    toml = f"layers = {layers}\n" + arch_toml(packages=kwargs.pop("packages", None), **kwargs)
+def layers_toml(layers, common=None, **kwargs):
+    """The .prumo.toml text of the sample with the top keys `layers` and `common`, if given."""
+    top = "" if layers is None else f"layers = {layers}\n"
+    top += "" if common is None else f"common = {common}\n"
+    return top + arch_toml(**kwargs)
+
+
+def layers_run(tmp_path, layers, common=None, **kwargs):
+    """Run R03 on the sample with the keys `layers` and `common`; return its sorted fault lines."""
+    toml = layers_toml(layers, common, packages=kwargs.pop("packages", None), **kwargs)
     code, out = arch_run(tmp_path, "R03", toml=toml, **kwargs)
     assert code == 1, out
     return sorted(r03_lines(out))
@@ -891,24 +884,110 @@ def test_r03_without_layers_a_use_that_skips_a_layer_passes(tmp_path):
             [f"R03: cli uses http, {NOT_NEXT}", f"R03: http uses transport, {NOT_NEXT}"],
         ),
         (
-            '[["cli", "http"], ["transport"], ["__init__"]]',
-            {},
-            BASE_TABLE["imports"],
-            [f"R03: cli uses http, {NOT_NEXT}"],
-        ),
-        (
             '[["cli"], ["http"], ["transport"], ["__init__"]]',
             TWO_DOWN,
             BASE_TABLE["imports"],
             [f"R03: cli uses transport, {NOT_NEXT}"],
         ),
     ],
-    ids=["two-down", "upwards", "same-layer", "unlisted-and-wrong-layer"],
+    ids=["two-down", "upwards", "unlisted-and-wrong-layer"],
 )
-def test_r03_layers_a_use_that_is_not_one_layer_down_fails(
+def test_r03_layers_a_use_that_is_not_in_the_layer_or_the_next_fails(
     tmp_path, layers, modules, imports, expected
 ):
     assert layers_run(tmp_path, layers, modules=modules, imports=imports) == sorted(expected)
+
+
+def test_r03_layers_a_use_in_the_same_layer_passes(tmp_path):
+    layers = '[["cli", "http"], ["transport"], ["__init__"]]'
+    assert_pass(arch_run(tmp_path, "R03", toml=layers_toml(layers)))
+
+
+def test_r03_layers_a_cycle_inside_one_layer_still_fails(tmp_path):
+    modules = {"a": "from . import b\n", "b": "from . import a\n"}
+    imports = {**BASE_TABLE["imports"], "a": ["b"], "b": ["a"]}
+    layers = '[["cli", "__init__", "a", "b"], ["http"], ["transport"]]'
+    toml = layers_toml(layers, imports=imports)
+    assert_fault(arch_run(tmp_path, "R03", modules=modules, toml=toml), "R03", "cycle", "a", "b")
+
+
+def test_r03_common_a_module_of_any_layer_may_use_a_common_module(tmp_path):
+    layers = '[["cli", "__init__"], ["http"]]'
+    toml = layers_toml(layers, '["transport"]', imports=TWO_DOWN_ROWS)
+    assert_pass(arch_run(tmp_path, "R03", modules=TWO_DOWN, toml=toml))
+
+
+def test_r03_common_a_common_module_may_use_common_modules(tmp_path):
+    toml = layers_toml('[["cli", "__init__"]]', '["http", "transport"]')
+    assert_pass(arch_run(tmp_path, "R03", toml=toml))
+
+
+def test_r03_common_a_common_module_that_uses_a_layer_module_fails(tmp_path):
+    layers = '[["cli", "__init__", "transport"]]'
+    expected = [f"R03: http uses transport, {IN_A_LAYER}"]
+    assert layers_run(tmp_path, layers, '["http"]') == expected
+
+
+@pytest.mark.parametrize(
+    ("layers", "common", "expected"),
+    [
+        (None, '["http"]', ["R03: common: it needs layers"]),
+        (None, "[]", ["R03: common: it needs layers"]),
+        (
+            GOOD_LAYERS,
+            '["ghost"]',
+            ["R03: common: ghost is not a module"],
+        ),
+        (
+            '[["cli", "__init__"], ["http"], ["transport"]]',
+            '["http"]',
+            ["R03: layers: http is in a layer and in common"],
+        ),
+        ("[]", '["http"]', ["R03: layers: no layer is declared"]),
+    ],
+    ids=["needs-layers", "empty-needs-layers", "ghost", "in-layer-and-common", "no-layer-declared"],
+)
+def test_r03_common_faults(tmp_path, layers, common, expected):
+    assert layers_run(tmp_path, layers, common) == sorted(expected)
+
+
+def test_r03_common_a_module_in_a_layer_and_in_common_is_checked_by_its_row_only(tmp_path):
+    layers = '[["cli", "__init__"], ["http"], ["transport"]]'
+    imports = {**BASE_TABLE["imports"], "http": []}
+    expected = [
+        "R03: layers: http is in a layer and in common",
+        "R03: http imports transport, which its row in imports does not list",
+    ]
+    assert layers_run(tmp_path, layers, '["http"]', imports=imports) == sorted(expected)
+
+
+def test_r03_common_a_module_in_two_places_has_no_place_in_the_order(tmp_path):
+    layers = '[["cli", "__init__"], ["transport"], ["http"]]'
+    expected = ["R03: layers: http is in a layer and in common"]
+    assert layers_run(tmp_path, layers, '["http"]') == expected
+
+
+def test_r03_common_a_module_in_two_layers_and_in_common_gives_both_faults(tmp_path):
+    layers = '[["cli", "__init__"], ["http"], ["transport", "http"]]'
+    expected = [
+        "R03: layers: http is in a layer and in common",
+        "R03: layers: http is in more than one layer",
+    ]
+    assert layers_run(tmp_path, layers, '["http"]') == expected
+
+
+@pytest.mark.parametrize("common", ["[]", '["transport", "transport"]'])
+def test_r03_common_an_empty_list_and_a_name_twice_are_no_fault(tmp_path, common):
+    layers = '[["cli", "__init__"], ["http"], ["transport"]]'
+    if common != "[]":
+        layers = '[["cli", "__init__"], ["http"]]'
+    assert_pass(arch_run(tmp_path, "R03", toml=layers_toml(layers, common)))
+
+
+@pytest.mark.parametrize("common", ['"x"', '["http", 1]', "{}"])
+def test_r03_common_of_the_wrong_type_stops_the_check(tmp_path, common):
+    expected = ["R03: .prumo.toml: common must be a list of texts"]
+    assert layers_run(tmp_path, GOOD_LAYERS, common) == expected
 
 
 @pytest.mark.parametrize(

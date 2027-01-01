@@ -109,6 +109,47 @@ def r_faults():
     return faults
 
 
+def js_packages():
+    """(table, modules, packages): the packages each JavaScript module imports."""
+    table = arch.load_shell_table(RULE, lists=("code", "pure"), sections=("owners",))
+    modules = arch.js_modules(table)
+    packages = {}
+    for name, rel in modules.items():
+        found = {arch.js_package(spec) for _, spec in arch.js_imports(rel)}
+        packages[name] = {p for p in found if not p.startswith((".", "/")) and p}
+    return table, modules, packages
+
+
+def js_import_faults():
+    """The packages a module imports that are not pure and not its own."""
+    table, modules, packages = js_packages()
+    faults = []
+    for name in sorted(modules):
+        for package in sorted(packages[name]):
+            if package in table["pure"]:
+                continue
+            owner = table["owners"].get(package)
+            if owner is None:
+                faults.append(
+                    f"{RULE}: {name} imports {package}, which has no owner and is not pure"
+                )
+            elif owner != name:
+                faults.append(f"{RULE}: {name} imports {package}, owned by {owner}; call {owner}")
+    return faults
+
+
+def js_owner_faults():
+    """The owner rows whose owner is not a module or does not import its package."""
+    table, modules, packages = js_packages()
+    faults = []
+    for package, owner in table["owners"].items():
+        if owner not in modules:
+            faults.append(f"{RULE}: {owner} does not import {package}; {owner} is not a module")
+        elif package not in packages[owner]:
+            faults.append(f"{RULE}: {owner} does not import {package}")
+    return faults
+
+
 def report(faults):
     """Fail with one line for each fault."""
     if faults:
@@ -122,6 +163,9 @@ def test_external_imports_are_pure_or_owned_by_their_module():
         return
     if language() == "r":
         report(r_faults())
+        return
+    if language() == "javascript":
+        report(js_import_faults())
         return
     table = arch.load_table(RULE, "pure", "owners")
     folder = arch.package_dir(RULE, table)
@@ -156,6 +200,9 @@ def test_every_owner_row_is_used_by_its_owner():
     if language() == "r":
         # The R check of owners runs with the uses, in the test above, so one Rscript run gives
         # all the faults.
+        return
+    if language() == "javascript":
+        report(js_owner_faults())
         return
     table = arch.load_table(RULE, "pure", "owners")
     folder = arch.package_dir(RULE, table)

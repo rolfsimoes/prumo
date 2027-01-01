@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -20,18 +21,143 @@ DECLARATION = ".prumo.toml"
 
 MANDATORY = ["R07", "R08", "R10", "R15"]
 # The files and folders only the consumer prumo holds (private); a test in tests/ never opens them.
+# They are the agent files, the top folder .prumo/ and the `private` list of prumo's declaration.
 PRIVATE_NAMES = [
     "AGENTS.md",
     "CLAUDE.md",
     "llms.txt",
-    ".github/workflows/prumo.yml",
-    ".github/workflows/mirror.yml",
-    ".github/workflows/sync-fork.yml",
-    ".github/workflows/upstream-pr.yml",
-    ".github/dependabot.yml",
     ".prumo",
-    ".prumo/check",
+    *tomllib.loads((ROOT / DECLARATION).read_text(encoding="utf-8")).get("private", []),
 ]
+
+
+# The seconds a process of a test may run before its whole group is killed; PRUMO_TEST_TIMEOUT
+# sets another number.
+PROCESS_TIMEOUT = 300.0
+
+
+def process_timeout():
+    """The time limit of a process of a test: PRUMO_TEST_TIMEOUT, else PROCESS_TIMEOUT."""
+    try:
+        value = float(os.environ.get("PRUMO_TEST_TIMEOUT", ""))
+    except ValueError:
+        return PROCESS_TIMEOUT
+    return value if value > 0 else PROCESS_TIMEOUT
+
+
+def kill_group(proc):
+    """Kill a process and every process of its group (it leads its own group)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+
+
+def tree_of(root):
+    """The pids below a process, read from /proc: children, their children, and so on."""
+    children = {}
+    for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        children.setdefault(int(fields[1]), []).append(int(stat.parent.name))
+    found, todo = set(), [root]
+    while todo:
+        for pid in children.get(todo.pop(), []):
+            if pid not in found:
+                found.add(pid)
+                todo.append(pid)
+    return found
+
+
+def kill_tree(proc):
+    """Kill a running command and every process below it, also one in a group of its own.
+
+    The processes are stopped first, so none can start another one or leave the tree, and then
+    each one and its group are killed. The group of the test run itself is never killed.
+    """
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(proc.pid, signal.SIGSTOP)  # the command starts nothing more while its tree is read
+    stopped = set()
+    for _ in range(100):
+        new = tree_of(proc.pid) - stopped
+        if not new:
+            break
+        for pid in new:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGSTOP)
+        stopped |= new
+    own = os.getpgrp()
+    for pid in stopped:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            group = os.getpgid(pid)
+            if group != own:
+                os.killpg(group, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+    kill_group(proc)
+
+
+def run_group(cmd, *, timeout=None, cwd=None, env=None, input=None, preexec_fn=None, text=True):
+    """Run a command in a process group of its own; return (exit code, stdout, stderr).
+
+    The only way a test starts a process. At the timeout (process_timeout() by default), or when
+    the wait ends by any exception, the command and every process below it are killed, also one
+    that started a group of its own, so no child of the command lives on. After a normal end, what
+    it left in its group is killed. The exit code is None after a timeout.
+    """
+    limit = process_timeout() if timeout is None else timeout
+    proc = subprocess.Popen(
+        [str(part) for part in cmd],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=text,
+        errors="replace" if text else None,
+        start_new_session=True,
+        preexec_fn=preexec_fn,
+    )
+    try:
+        out, err = proc.communicate(input=input, timeout=limit)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        out, err = finish(proc)
+        note = f"\ntimed out after {limit} s; the process and its tree were killed"
+        return None, out, err + (note if text else note.encode())
+    except BaseException:
+        if proc.returncode is None:
+            kill_tree(proc)
+            finish(proc)
+        else:  # it ended: its group stays while a child of it lives, so killing the group is safe
+            kill_group(proc)
+        raise
+    kill_group(proc)  # what the command left running in the background ends with it
+    return proc.returncode, out, err
+
+
+def finish(proc):
+    """The output of a killed command; empty when a pipe stays open after 5 seconds."""
+    empty = "" if proc.text_mode else b""
+    try:
+        out, err = proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe:
+                with contextlib.suppress(OSError):
+                    pipe.close()
+        proc.wait()
+        return empty, empty
+    return out or empty, err or empty
+
+
+def run_ok(cmd, **kwargs):
+    """Run a command with run_group; fail the test unless it exits 0; return its stdout."""
+    code, out, err = run_group(cmd, **kwargs)
+    assert code == 0, (cmd, code, out, err)
+    return out
 
 
 def reference_env(repo, tag=None, env_extra=None):
@@ -78,6 +204,7 @@ def toml_text(language="python", exceptions=None):
     lines = []
     if language is not None:
         lines.append(f'language = "{language}"')
+    lines.append("private = []")
     if exceptions:
         lines.append("[exceptions]")
         lines += [f'{rid} = "{why}"' for rid, why in exceptions.items()]
@@ -87,7 +214,7 @@ def toml_text(language="python", exceptions=None):
 def git(folder, *args):
     """Run git in a folder with a fixed identity."""
     cmd = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args]
-    subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+    run_ok(cmd, cwd=folder)
 
 
 def git_failing_on_listing(folder):
@@ -157,10 +284,8 @@ def run_check_in_err(prumo, *args, env_extra=None):
     }
     env.update(env_extra or {})
     cmd = [sys.executable, "-m", "prumo", *[str(a) for a in args]]
-    done = subprocess.run(
-        cmd, check=False, capture_output=True, text=True, cwd=prumo, env=env, timeout=120
-    )
-    return done.returncode, done.stdout.splitlines(), done.stderr
+    code, out, err = run_group(cmd, cwd=prumo, env=env)
+    return code, out.splitlines(), err
 
 
 def make_package(tmp_path, mode, extra=None):
@@ -238,9 +363,15 @@ def _warm_pytest(args, env, cwd):
     os.close(fd)
     try:
         job = {"args": [str(a) for a in args], "env": env, "cwd": str(cwd), "out": out}
+        limit = process_timeout()
         try:
             proc.stdin.write(json.dumps(job) + "\n")
             proc.stdin.flush()
+            ready, _, _ = select.select([proc.stdout], [], [], limit)
+            if not ready:
+                kill_tree(proc)
+                _stop_server(kill=True)
+                return None, f"timed out after {limit} s; the warm server group was killed"
             answer = proc.stdout.readline()
         except OSError:
             answer = ""
@@ -264,16 +395,8 @@ def run_pytest(args, env, cwd):
         warm = _warm_pytest(args, env, cwd)
         if warm is not None:
             return warm
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", *args],
-        check=False,
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        errors="replace",
-    )
-    return done.returncode, done.stdout + done.stderr
+    code, out, err = run_group([sys.executable, "-m", "pytest", *args], cwd=cwd, env=env)
+    return code, out + err
 
 
 def run_ref(pkg, name, tag=None, env_extra=None, cwd=None):

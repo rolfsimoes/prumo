@@ -3,26 +3,21 @@
 
 A reader cannot ask that person, and the sentence ages; the rule and its reason stay true. The
 check looks for the decision and not for a word: a module that owns a dependency is no fault. It
-reads the files that the public mirror of a repo keeps.
+reads the files that the public copy of a repo keeps.
 """
 
 import re
 
 import pytest
-from files import ROOT, repo_files
+from files import AGENT_FILES, ROOT, private_files, repo_files
 
 pytestmark = pytest.mark.unit
 
 RULE = "R19"
-# What the public mirror leaves out: these names in any folder, these files, the top folder .prumo/.
-PRIVATE_NAMES = {"AGENTS.md", "CLAUDE.md", "llms.txt"}
-PRIVATE_FILES = {
-    ".github/dependabot.yml",
-    ".github/workflows/sync-fork.yml",
-    ".github/workflows/upstream-pr.yml",
-    ".github/workflows/mirror.yml",
-    ".github/workflows/prumo.yml",
-}
+# What the public copy leaves out: the agent files in any folder, the files in the declaration's
+# `private`, the top folder .prumo/.
+PRIVATE_NAMES = set(AGENT_FILES)
+PRIVATE_FILES = set(private_files())
 ROLE = r"(?:product\s+owner|project\s+lead|owner|maintainer)"
 DECIDES = (
     r"(?:decided|asked|chose|chosen|wants?|wanted|approved|said|says|prefers|preferred|rejected"
@@ -46,7 +41,7 @@ DECISION = re.compile(
 
 
 def is_public(rel):
-    """True when the public mirror keeps the file at this path."""
+    """True when the public copy keeps the file at this path."""
     name = rel.rsplit("/", 1)[-1]
     return not (name in PRIVATE_NAMES or rel in PRIVATE_FILES or rel.startswith(".prumo/"))
 

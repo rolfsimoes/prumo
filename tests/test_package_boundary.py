@@ -93,7 +93,7 @@ def private_hit(path):
     """The private name that a joined path ends with, or None."""
     joined = "/".join(part for part in path if part)
     for name in PRIVATE_NAMES:
-        if joined == name or joined.endswith("/" + name):
+        if joined == name or joined.endswith("/" + name) or joined.startswith(name + "/"):
             return name
     return None
 
@@ -116,8 +116,8 @@ def reads_of(path):
             func = node.func.id
             if func in READERS and node.args:
                 arg = node.args[0]
-                if isinstance(arg, ast.Constant) and arg.value in PRIVATE_NAMES:
-                    found.add((node.lineno, arg.value))
+                if isinstance(arg, ast.Constant) and private_hit([arg.value]):
+                    found.add((node.lineno, private_hit([arg.value])))
             at = RUNS.get(func)
             if at is not None and len(node.args) > at:
                 if flatten(node.args[at], roots)[0] == "ROOT":
@@ -196,3 +196,30 @@ def test_no_test_in_tests_opens_a_private_file(path):
 
 def test_tests_hold_no_copy_of_the_references():
     assert not (ROOT / "tests" / "prumo").exists()
+
+
+# prumo knows the files of a fork flow only from the declaration of a repo: no file of the
+# package, the provider, the rules or the shared test helpers names such a tool.
+FLOW_WORDS = ["bot" + "-flow", "sync" + "-fork", "upstream" + "-pr", "mirror" + ".yml"]
+KNOWS_NO_FLOW = [
+    *sorted((ROOT / "prumo").glob("*.py")),
+    *sorted((ROOT / "references").glob("*.py")),
+    *sorted((ROOT / "templates").iterdir()),
+    ROOT / "rules.toml",
+    ROOT / "RULES.md",
+    ROOT / "tests" / "helpers.py",
+    ROOT / "tests" / "runner_helpers.py",
+]
+
+
+@pytest.mark.parametrize("path", KNOWS_NO_FLOW, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_no_package_or_rule_file_names_a_fork_flow_tool(path):
+    text = path.read_text(encoding="utf-8")
+    assert [word for word in FLOW_WORDS if word in text] == [], path.name
+
+
+def test_the_private_names_of_the_tests_come_from_the_declaration_of_prumo():
+    import tomllib
+
+    listed = tomllib.loads((ROOT / ".prumo.toml").read_text())["private"]
+    assert set(PRIVATE_NAMES) == {"AGENTS.md", "CLAUDE.md", "llms.txt", ".prumo", *listed}

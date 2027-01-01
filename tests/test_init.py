@@ -10,7 +10,6 @@ import re
 import resource
 import shutil
 import stat
-import subprocess
 import sys
 import tomllib
 
@@ -35,6 +34,8 @@ from tests.helpers import (
     make_r_repo,
     prumo_copy,
     run_check_in_err,
+    run_group,
+    run_ok,
     version,
     write,
 )
@@ -47,10 +48,6 @@ MARKER_END = "<!-- /prumo -->"
 LLMS = "# Name\n\n> A short summary.\n\n## Docs\n\n- [README](README.md): the readme\n"
 LLMS_ITEM = "- [AGENTS.md](AGENTS.md): how the repo is checked, and the rules for agents"
 TEMPLATE_FILES = [
-    "check-python",
-    "check-bash",
-    "check-javascript",
-    "check-r",
     "prumo.yml",
     "agents-section.md",
 ]
@@ -130,8 +127,6 @@ def text_of(lines, err=""):
 # --- the call ----------------------------------------------------------------------------------
 
 WRONG_CALLS = [
-    [],
-    ["--language", "python"],
     ["DIR", "--language"],
     ["DIR", "--language", "perl"],
     ["DIR", "--language", "python", "--language", "bash"],
@@ -147,22 +142,22 @@ def test_a_wrong_call_prints_the_usage_for_both_commands_and_exits_2(tmp_path, a
     args = [str(repo) if a == "DIR" else str(tmp_path) if a == "OTHER" else a for a in args]
     code, out, err = run_check_in_err(ROOT, "init", *args)
     assert code == 2, (out, err)
-    assert "python3 -m prumo init DIR" in err
-    assert "python3 -m prumo check DIR" in err
+    assert "prumo init [DIR]" in err
+    assert "prumo check [DIR]" in err
     assert tree(repo) == before
 
 
 def test_a_missing_folder_is_a_usage_error(tmp_path):
     code, _, err = run_check_in_err(ROOT, "init", tmp_path / "nothing")
     assert code == 2
-    assert "python3 -m prumo init DIR" in err
+    assert "prumo init [DIR]" in err
 
 
 def test_a_file_instead_of_a_folder_is_a_usage_error(tmp_path):
     path = write(tmp_path, "plain.txt", "x")
     code, _, err = run_check_in_err(ROOT, "init", path)
     assert code == 2
-    assert "python3 -m prumo init DIR" in err
+    assert "prumo init [DIR]" in err
 
 
 def test_outside_a_clone_with_no_templates_it_stops_with_2(tmp_path):
@@ -174,15 +169,20 @@ def test_outside_a_clone_with_no_templates_it_stops_with_2(tmp_path):
     assert tree(repo) == before
 
 
-def test_outside_a_clone_with_no_rules_toml_it_stops_with_2(tmp_path):
+def test_outside_a_clone_with_no_tag_to_fetch_it_stops_with_2(tmp_path):
+    # Outside a clone init launches the prumo of a tag; with no pinned tag and no installed
+    # distribution there is none, so it stops and writes nothing.
     repo = python_repo(tmp_path)
     before = tree(repo)
     copy = prumo_copy(tmp_path)
     shutil.copytree(ROOT / "templates", copy / "templates")
     (copy / "rules.toml").unlink()
-    code, out, err = run_init(repo, prumo=copy)
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PRUMO_MIRROR": (tmp_path / "x").as_uri()}
+    code, out, err = run_init(repo, prumo=copy, env_extra=env)
+    # With no installed distribution there is no tag; with one (as in CI) its tag is not in the
+    # stand-in mirror. Either way init stops with a prumo line and writes nothing.
     assert code == 2, (out, err)
-    assert "rules.toml" in err
+    assert err.startswith("prumo: "), err
     assert tree(repo) == before
 
 
@@ -234,7 +234,6 @@ def test_the_language_comes_from_the_files_at_the_top(tmp_path, files, language)
     repo = make_repo(tmp_path, files)
     init_ok(repo)
     assert tomllib.loads((repo / DECLARATION).read_text())["language"] == language
-    assert (repo / ".prumo" / "check").read_text() == template(f"check-{language}")
 
 
 def test_a_bash_file_is_not_looked_for_below_the_top(tmp_path):
@@ -282,7 +281,6 @@ def test_the_option_gives_the_language_when_no_file_does(tmp_path, language):
     repo = make_repo(tmp_path, {"notes.txt": "x\n"})
     init_ok(repo, "--language", language)
     assert tomllib.loads((repo / DECLARATION).read_text())["language"] == language
-    assert (repo / ".prumo" / "check").read_text() == template(f"check-{language}")
 
 
 def test_an_existing_declaration_gives_the_language_over_the_detection(tmp_path):
@@ -291,7 +289,6 @@ def test_an_existing_declaration_gives_the_language_over_the_detection(tmp_path)
     out = init_ok(repo)
     assert (repo / DECLARATION).read_text() == toml
     assert statuses(out)[DECLARATION] == "kept"
-    assert (repo / ".prumo" / "check").read_text() == template("check-bash")
 
 
 def test_an_option_that_equals_the_declaration_is_accepted(tmp_path):
@@ -329,79 +326,22 @@ def test_the_declaration_has_a_comment_that_points_to_the_adopt_doc(tmp_path):
     assert any("docs/adopt.md" in ln for ln in comments), comments
 
 
-# --- .prumo/check ------------------------------------------------------------------------------
-
-CHECK_COMMANDS = {
-    "python": ['pip install -q ".[test]"', "pytest", "tests"],
-    "bash": ["tests/run.sh"],
-    "javascript": ["npm ci", "npm test"],
-    "r": ["R CMD build", "R CMD check --no-manual", "mktemp"],
-}
+# --- no check script ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_the_check_script_is_the_template_and_is_executable(tmp_path, language):
+def test_init_writes_no_check_script(tmp_path, language):
+    # R18 runs the private tests itself: the repo holds no script of prumo.
     repo = make_repo(tmp_path)
-    init_ok(repo, "--language", language)
-    path = repo / ".prumo" / "check"
-    assert path.read_text() == template(f"check-{language}")
-    assert path.stat().st_mode & stat.S_IXUSR
-    assert os.access(path, os.X_OK)
+    out = init_ok(repo, "--language", language)
+    assert not os.path.lexists(repo / ".prumo" / "check")
+    assert ".prumo/check" not in statuses(out), out
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_template_of_the_check_script_has_the_header_and_the_suite(language):
-    text = template(f"check-{language}")
-    assert text.startswith("#!/usr/bin/env bash\n")
-    assert "set -euo pipefail" in text
-    assert re.search(r'cd "\$\(dirname "\$0"\)/\.\."', text), "it must go to the repo top"
-    for part in CHECK_COMMANDS[language]:
-        assert part in text, part
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_template_of_the_check_script_runs_private_tests_only_when_there_are_any(language):
-    text = template(f"check-{language}")
-    assert ".prumo/tests" in text
-    assert re.search(r"(\bif\b|\[\[?|\btest\b|&&)[^\n]*\.prumo/tests", text), text
-
-
-def test_the_suite_runs_before_the_private_tests_in_each_template():
-    for language in LANGUAGES:
-        text = template(f"check-{language}")
-        assert text.index(CHECK_COMMANDS[language][0]) < text.index(".prumo/tests"), language
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_template_of_the_check_script_has_valid_syntax(language):
-    script = ROOT / "templates" / f"check-{language}"
-    done = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr
-
-
-@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_template_of_the_check_script_passes_shellcheck(language):
-    script = ROOT / "templates" / f"check-{language}"
-    done = subprocess.run(
-        ["shellcheck", "-s", "bash", str(script)], capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stdout
-
-
-def test_the_bash_check_script_runs_the_suite_of_the_repo_from_any_folder(tmp_path):
-    marker = tmp_path / "marker"
-    run_sh = f'#!/usr/bin/env bash\necho "$PWD" > "{marker}"\n'
-    repo = make_repo(tmp_path, {"VERSION": "1.0.0\n", "tests/run.sh": run_sh})
-    (repo / "tests" / "run.sh").chmod(0o755)
-    init_ok(repo)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    done = subprocess.run(
-        [str(repo / ".prumo" / "check")], cwd=elsewhere, capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stderr
-    assert marker.read_text().strip() == str(repo)
+def test_the_section_points_to_the_rule_command_and_not_to_a_check_script():
+    text = template("agents-section.md")
+    assert "prumo rule" in text, text
+    assert ".prumo/check" not in text, text
 
 
 # --- the caller --------------------------------------------------------------------------------
@@ -479,16 +419,14 @@ def test_the_template_and_the_readme_example_say_the_same_steps():
 def test_files_that_exist_are_never_changed(tmp_path):
     existing = {
         DECLARATION: 'language = "python"\nrules = ["R16"]\n',
-        ".prumo/check": "#!/bin/sh\nexit 0\n",
         ".github/workflows/prumo.yml": "name: mine\non: push\n",
         "AGENTS.md": f"# Mine\n\n{MARKER_START}\nown text\n{MARKER_END}\n",
     }
     repo = python_repo(tmp_path, existing)
-    (repo / ".prumo" / "check").chmod(0o644)
     before = tree(repo)
     out = init_ok(repo)
     after = tree(repo)
-    for rel in (DECLARATION, ".prumo/check", ".github/workflows/prumo.yml"):
+    for rel in (DECLARATION, ".github/workflows/prumo.yml"):
         assert after[rel] == before[rel], rel
         assert statuses(out)[rel] == "kept", rel
     assert statuses(out)["AGENTS.md"] == "updated"
@@ -742,12 +680,10 @@ BAD_TARGETS = [
     (link_to_file, DECLARATION),
     (link_to_file, "AGENTS.md"),
     (link_to_file, "llms.txt"),
-    (link_to_folder, ".prumo"),
     (link_to_folder, ".github"),
     (link_to_folder, ".github/workflows"),
     (make_folder, DECLARATION),
     (make_folder, "AGENTS.md"),
-    (make_folder, ".prumo/check"),
     (make_folder, ".github/workflows/prumo.yml"),
 ]
 
@@ -769,16 +705,13 @@ def test_a_link_or_a_folder_as_target_is_an_error_that_names_it_and_writes_nothi
 
 def run_with_file_limit(repo, limit):
     """Run init when no file may grow over `limit` bytes, as on a full disk: (code, output)."""
-    done = subprocess.run(
+    code, out, err = run_group(
         [sys.executable, "-m", "prumo", "init", str(repo)],
-        check=False,
         cwd=ROOT,
-        capture_output=True,
-        text=True,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit)),
     )
-    return done.returncode, done.stdout + done.stderr
+    return code, out + err
 
 
 @pytest.mark.parametrize("limit", [0, 1024])
@@ -927,6 +860,14 @@ def test_a_leftover_of_the_old_model_gives_the_check_fault_and_writes_nothing(tm
     assert tree(repo) == before
 
 
+def test_a_leftover_check_script_warns_and_init_still_writes(tmp_path):
+    repo = python_repo(tmp_path, {".prumo/check": "#!/bin/sh\nexit 0\n"})
+    code, out, err = run_init(repo)
+    assert code == 0, (out, err)
+    assert [ln for ln in text_of(out, err).splitlines() if "warning: .prumo/check" in ln]
+    assert (repo / DECLARATION).is_file()
+
+
 # --- the output --------------------------------------------------------------------------------
 
 
@@ -940,7 +881,6 @@ def test_a_first_run_reports_each_file_then_the_next_step(tmp_path):
     out = init_ok(repo)
     assert statuses(out) == {
         DECLARATION: "wrote",
-        ".prumo/check": "wrote",
         ".github/workflows/prumo.yml": "wrote",
         "AGENTS.md": "wrote",
         "CLAUDE.md": "wrote",
@@ -969,7 +909,7 @@ def test_a_second_run_writes_nothing_and_reports_kept(tmp_path):
     out = init_ok(repo)
     assert tree(repo) == before
     words = statuses(out)
-    for rel in (DECLARATION, ".prumo/check", ".github/workflows/prumo.yml", "AGENTS.md"):
+    for rel in (DECLARATION, ".github/workflows/prumo.yml", "AGENTS.md"):
         assert words[rel] == "kept", (rel, out)
     assert not [w for w in words.values() if w in ("wrote", "updated")], out
 
@@ -978,14 +918,10 @@ def test_init_makes_no_commit_and_stages_nothing(tmp_path):
     repo = python_repo(tmp_path)
     commit_all(repo)
     init_ok(repo)
-    log = subprocess.run(
-        ["git", "log", "--oneline"], cwd=repo, capture_output=True, text=True, check=True
-    )
-    assert len(log.stdout.splitlines()) == 1
-    status_out = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True
-    )
-    assert all(ln.startswith("??") for ln in status_out.stdout.splitlines()), status_out.stdout
+    log = run_ok(["git", "log", "--oneline"], cwd=repo)
+    assert len(log.splitlines()) == 1
+    status_out = run_ok(["git", "status", "--porcelain"], cwd=repo)
+    assert all(ln.startswith("??") for ln in status_out.splitlines()), status_out
 
 
 # --- after init the release check passes -------------------------------------------------------
@@ -1014,72 +950,6 @@ def test_after_init_an_r_repo_passes_the_release_check(tmp_path):
     release_passes(repo)
 
 
-# --- the check scripts with stand-in tools -----------------------------------------------------
-
-TOOL = """\
-#!/bin/sh
-echo "$(basename "$0") $*" >> "$TOOL_LOG"
-case "$(basename "$0") $*" in *"${FAIL_ON:-@none@}"*) exit 3;; esac
-"""
-# For each language: a private test, and words of the commands of the suite, in order.
-SCRIPTS = {
-    "python": (["test_a.py"], ["pip install", "pytest -q tests", "pytest -q .prumo/tests"]),
-    "bash": (["test_a.sh"], ["suite", "private test_a.sh"]),
-    "javascript": (
-        ["test_a.js", "test_b.mjs", "test_c.cjs"],
-        ["npm ci", "npm test", "test_a.js", "test_b.mjs", "test_c.cjs"],
-    ),
-    "r": (["test_a.R"], ["CMD build", "CMD check --no-manual", "test_a.R"]),
-}
-
-
-def run_script(tmp_path, language, private, fail_on="@none@"):
-    """Run the check script of a language from another folder; return (code, logged commands)."""
-    repo = make_repo(tmp_path, {f".prumo/tests/{name}": "" for name in private})
-    log = 'echo "{}" >> "$TOOL_LOG"; case "{}" in *"${{FAIL_ON}}"*) exit 3;; esac\n'
-    suite = write(repo, "tests/run.sh", "#!/bin/sh\n" + log.format("suite", "suite"))
-    suite.chmod(0o755)
-    if language == "bash":
-        for name in private:
-            write(repo, f".prumo/tests/{name}", log.format(f"private {name}", f"private {name}"))
-    init_ok(repo, "--language", language)
-    for name in ("python3", "npm", "node", "R", "Rscript"):
-        write(tmp_path, f"bin/{name}", TOOL).chmod(0o755)
-    env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "FAIL_ON": fail_on}
-    env = {**os.environ, **env, "TOOL_LOG": str(tmp_path / "log")}
-    (tmp_path / "log").write_text("")
-    done = subprocess.run([str(repo / ".prumo/check")], check=False, cwd=tmp_path, env=env)
-    return done.returncode, (tmp_path / "log").read_text().splitlines()
-
-
-@pytest.mark.parametrize("language", SCRIPTS)
-def test_the_check_script_runs_the_suite_and_then_the_private_tests(tmp_path, language):
-    private, words = SCRIPTS[language]
-    code, log = run_script(tmp_path, language, private)
-    assert code == 0, log
-    assert len(log) == len(words), log
-    for line, words_of_line in zip(log, words, strict=True):
-        assert words_of_line in line, log
-
-
-@pytest.mark.parametrize("language", SCRIPTS)
-def test_the_check_script_runs_no_private_test_when_there_is_none(tmp_path, language):
-    private, words = SCRIPTS[language]
-    code, log = run_script(tmp_path, language, [])
-    assert code == 0, log
-    assert len(log) == len(words) - len(private), log
-
-
-@pytest.mark.parametrize("language", SCRIPTS)
-def test_the_check_script_stops_at_the_first_failure(tmp_path, language):
-    private, words = SCRIPTS[language]
-    for number, word in enumerate(words, 1):
-        (tmp_path / str(number)).mkdir()
-        code, log = run_script(tmp_path / str(number), language, private, fail_on=word)
-        assert code != 0, (word, log)
-        assert len(log) == number, (word, log)
-
-
 # --- prumo itself ------------------------------------------------------------------------------
 
 
@@ -1095,33 +965,3 @@ def test_the_templates_are_provider_files_that_the_mirror_keeps():
         assert (ROOT / "templates" / name).is_file(), name
         assert not mirror_drops(f"templates/{name}"), name
     assert sorted(p.name for p in (ROOT / "templates").iterdir()) == sorted(TEMPLATE_FILES)
-
-
-# --- the check scripts and CDPATH ----------------------------------------------------------------
-
-
-@pytest.mark.parametrize("language", ["python", "bash", "javascript", "r"])
-def test_a_check_template_drops_cdpath_before_it_changes_the_folder(language):
-    lines = template(f"check-{language}").splitlines()
-    assert lines.index("unset CDPATH") < lines.index('cd "$(dirname "$0")/.."')
-
-
-def test_the_bash_check_runs_the_suite_of_its_own_repo_with_any_cdpath(tmp_path):
-    for name in ("own", "other"):
-        (tmp_path / name / "tests").mkdir(parents=True)
-        (tmp_path / name / ".prumo").mkdir()
-        suite = tmp_path / name / "tests" / "run.sh"
-        suite.write_text(f"#!/bin/sh\necho the suite of {name}\n")
-        suite.chmod(0o755)
-    check = tmp_path / "own" / ".prumo" / "check"
-    check.write_text(template("check-bash"))
-    check.chmod(0o755)
-    done = subprocess.run(
-        [".prumo/check"],
-        cwd=tmp_path / "own",
-        env={**os.environ, "CDPATH": str(tmp_path / "other")},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert done.stdout == "the suite of own\n"

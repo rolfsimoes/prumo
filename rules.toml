@@ -11,6 +11,7 @@ files = [
 languages = [
     "python",
     "bash",
+    "javascript",
     "r",
 ]
 
@@ -27,6 +28,7 @@ files = [
 languages = [
     "python",
     "bash",
+    "javascript",
     "r",
 ]
 
@@ -42,6 +44,8 @@ files = [
 ]
 languages = [
     "python",
+    "bash",
+    "javascript",
     "r",
 ]
 
@@ -69,6 +73,9 @@ files = [
 ]
 languages = [
     "python",
+    "bash",
+    "javascript",
+    "r",
 ]
 
 [[rule]]
@@ -115,6 +122,16 @@ id = "R09"
 title = "Agent files only at the root"
 concept = "One place for agent files"
 mandatory = false
+files = [
+    "files.py",
+    "test_r09_agent_files_root.py",
+]
+languages = [
+    "python",
+    "bash",
+    "javascript",
+    "r",
+]
 
 [[rule]]
 id = "R10"
@@ -161,7 +178,7 @@ mandatory = false
 
 [[rule]]
 id = "R15"
-title = "Release check contract (check.yml)"
+title = "Release tag matches the version"
 concept = "Release gate"
 mandatory = true
 files = [
@@ -190,6 +207,9 @@ files = [
 ]
 languages = [
     "python",
+    "bash",
+    "javascript",
+    "r",
 ]
 release = [
     "test_r16_semver.py",
@@ -205,12 +225,13 @@ checker = true
 [[rule]]
 id = "R18"
 title = "Private tests"
-concept = "Testing what the mirror leaves out"
+concept = "Testing the private files"
 mandatory = false
 files = [
     "files.py",
     "test_r18_claude_md.py",
     "test_r18_llms_covers_code.py",
+    "test_r18_private_tests.py",
 ]
 languages = [
     "python",

@@ -12,9 +12,12 @@ parsers.
 import ast
 import fnmatch
 import functools
+import pathlib
+import posixpath
 import re
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 from files import DECLARATION as TABLE_FILE
@@ -331,9 +334,329 @@ def shell_lines(rel):
     return list(enumerate(text.split("\n"), 1))
 
 
+# --- the JavaScript part: the modules, imports, exports and calls of a JavaScript repo ---------
+
+JS_SUFFIXES = (".js", ".mjs", ".cjs")
+_IDENT = r"[A-Za-z_$][\w$]*"
+# The keywords that a name before "(" can be and that are no call.
+_JS_NOT_CALLS = {"if", "for", "while", "switch", "catch", "return", "function", "typeof", "new"}
+
+
+def js_table(rule):
+    """The table of a JavaScript repo: `code` must be a list of folders."""
+    return load_shell_table(rule, lists=("code",))
+
+
+def js_modules(table):
+    """The modules: module name (the path in its code folder, without the extension) to file."""
+    found = {}
+    for folder in table["code"]:
+        if not isinstance(folder, str) or not folder.rstrip("/"):
+            continue
+        folder = folder.rstrip("/")
+        for rel in code_files({"code": [folder]}):
+            if rel.endswith(JS_SUFFIXES):
+                found[rel[len(folder) + 1 :].rsplit(".", 1)[0]] = rel
+    return found
+
+
+_REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+_REGEX_AFTER_WORDS = {"return", "typeof", "case", "in", "of", "new", "delete", "void", "throw"}
+
+
+def _regex_can_start(code, i):
+    """True when a `/` at i starts a regex literal, from the code before it. It reads back only
+    to the last character that is not a space and the word that ends there, so a file with many
+    slashes is still read in linear time."""
+    k = i - 1
+    while k >= 0 and code[k] in " \t\r\n":
+        k -= 1
+    if k < 0 or code[k] in _REGEX_BEFORE:
+        return True
+    start = k
+    while start >= 0 and (code[start].isalnum() or code[start] in "_$"):
+        start -= 1
+    return "".join(code[start + 1 : k + 1]) in _REGEX_AFTER_WORDS
+
+
+def _skip_regex(text, i):
+    """The index after the regex literal that starts at i (its flags included)."""
+    k, in_class = i + 1, False
+    while k < len(text) and text[k] != "\n":
+        c = text[k]
+        if c == "\\":
+            k += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            k += 1
+            while k < len(text) and (text[k].isalnum() or text[k] == "_"):
+                k += 1
+            return k
+        k += 1
+    return k
+
+
+def _template_end(text, i, plain, code):
+    """Blank the text of the template literal that starts at i in `code`; the code inside
+    `${...}` is scanned as code. Return the index after the closing backquote."""
+    k = i + 1
+    while k < len(text) and text[k] != "`":
+        if text[k] == "\\":
+            for m in (k, k + 1):
+                if m < len(text) and text[m] != "\n":
+                    code[m] = " "
+            k += 2
+        elif text.startswith("${", k):
+            depth, m = 1, k + 2
+            while m < len(text) and depth:
+                depth += {"{": 1, "}": -1}.get(text[m], 0)
+                m += 1
+            inner_plain, inner_code = _js_scan(text[k + 2 : m - 1])
+            plain[k + 2 : m - 1] = inner_plain
+            code[k + 2 : m - 1] = inner_code
+            k = m
+        else:
+            if text[k] != "\n":
+                code[k] = " "
+            k += 1
+    return k + 1
+
+
+def _js_scan(text):
+    """Two copies of the text, each as long as it: without comments, and without comments and
+    without the contents of strings, template texts and regex literals (the quotes stay). The
+    code inside `${...}` of a template stays code. Newlines stay in both."""
+    plain, code = list(text), list(text)
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i) or text.startswith("/*", i):
+            end = text.find("\n", i) if text[i + 1] == "/" else text.find("*/", i + 2)
+            end = n if end < 0 else (end if text[i + 1] == "/" else end + 2)
+            for k in range(i, end):
+                if text[k] != "\n":
+                    plain[k] = code[k] = " "
+            i = end
+        elif c == "/" and _regex_can_start(code, i):
+            end = _skip_regex(text, i)
+            for k in range(i + 1, max(i + 1, end - 1)):
+                code[k] = " "
+            i = end
+        elif c == "`":
+            i = _template_end(text, i, plain, code)
+        elif c in "'\"":
+            k = i + 1
+            while k < n and text[k] != c and text[k] != "\n":
+                k += 2 if text[k] == "\\" else 1
+            for m in range(i + 1, min(k, n)):
+                code[m] = " "
+            i = k + 1
+        else:
+            i += 1
+    return "".join(plain), "".join(code)
+
+
+def _js_text(rel):
+    try:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def _string_at(plain, quote_pos):
+    """The text of the string that starts with the quote at quote_pos."""
+    quote = plain[quote_pos]
+    end = plain.find(quote, quote_pos + 1)
+    return plain[quote_pos + 1 : end if end >= 0 else len(plain)]
+
+
+_NOT_AFTER_DOT = r"(?<![\w$.])"
+_JS_IMPORTS = [
+    re.compile(_NOT_AFTER_DOT + r"(?:import|export)\b[^'\"`;]*?\bfrom\s*(['\"`])"),
+    re.compile(_NOT_AFTER_DOT + r"import\s*(['\"`])"),
+    re.compile(_NOT_AFTER_DOT + r"import\s*\(\s*(['\"`])"),
+    re.compile(_NOT_AFTER_DOT + r"require\s*\(\s*(['\"`])"),
+]
+
+
+def js_imports(rel):
+    """[line, specifier] for each import of a module: `import ... from`, `export ... from`, a bare
+    `import "x"`, `import("x")` and `require("x")`, in the order of the file."""
+    plain, code = _js_scan(_js_text(rel))
+    found = {}
+    for pattern in _JS_IMPORTS:
+        for match in pattern.finditer(code):
+            at = match.start(1)
+            found[at] = [_line_of(code, at), _string_at(plain, at)]
+    return [found[at] for at in sorted(found)]
+
+
+def js_resolve(rel, spec, modules):
+    """The module that a relative specifier of the file `rel` names, or None."""
+    if not spec.startswith("."):
+        return None
+    base = posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec))
+    by_file = {path: name for name, path in modules.items()}
+    tries = [base, *(base + s for s in JS_SUFFIXES), *(f"{base}/index{s}" for s in JS_SUFFIXES)]
+    return next((by_file[t] for t in tries if t in by_file), None)
+
+
+def js_package(spec):
+    """The package that a bare specifier names: `lodash/fp` is `lodash`, `@a/b/c` is `@a/b`."""
+    if spec.startswith("node:"):
+        return spec
+    parts = spec.split("/")
+    return "/".join(parts[:2]) if spec.startswith("@") else parts[0]
+
+
+def _js_names(clause):
+    """The exported or imported names of a list `a, b as c`: the name after `as`, else the name."""
+    names = []
+    for item in clause.split(","):
+        words = item.split()
+        if words:
+            names.append(words[-1] if "as" in words else words[0])
+    return names
+
+
+def js_exports(rel):
+    """The names a module exports: export declarations, `export { ... }`, `export default`, and
+    `module.exports.x =` or `exports.x =`."""
+    _, code = _js_scan(_js_text(rel))
+    names = set()
+    for pattern in (
+        rf"\bexport\s+(?:async\s+)?function\s*\*?\s*({_IDENT})",
+        rf"\bexport\s+class\s+({_IDENT})",
+        rf"\b(?:module\.)?exports\.({_IDENT})\s*=",
+    ):
+        names.update(re.findall(pattern, code))
+    for decl in re.findall(r"\bexport\s+(?:const|let|var)\s+([^;\n]+)", code):
+        names.update(re.findall(rf"(?:^|,)\s*({_IDENT})", decl))
+    for clause in re.findall(r"\bexport\s*\{([^}]*)\}", code):
+        names.update(_js_names(clause))
+    if re.search(r"\bexport\s+default\b", code):
+        names.add("default")
+    return names
+
+
+def js_imported_names(rel):
+    """[line, specifier, name] for each name a module imports by name: `import d, { a, b as c }
+    from "x"` gives default, a and b; `const { a, b: c } = require("x")` gives a and b."""
+    plain, code = _js_scan(_js_text(rel))
+    found = []
+    # The clause holds no `(`, `)` or other import or export, so in code with no semicolons an
+    # export does not run on into the next statement.
+    clause = r"((?:(?!\b(?:import|export)\b)[^'\"`;()])*?)"
+    for match in re.finditer(r"\b(?:import|export)\s+" + clause + r"\s*\bfrom\s*(['\"`])", code):
+        clause, at = match.group(1), match.start(2)
+        spec, line = _string_at(plain, at), _line_of(code, at)
+        braces = re.search(r"\{([^}]*)\}", clause)
+        head = clause.split("{", 1)[0].strip().rstrip(",").strip()
+        if head and not head.startswith("*") and not code[match.start() :].startswith("export"):
+            found.append((at, 0, [line, spec, "default"]))
+        for k, item in enumerate((braces.group(1) if braces else "").split(",")):
+            if item.split():
+                found.append((at, k + 1, [line, spec, item.split()[0]]))
+    pattern = r"\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*(['\"`])"
+    for match in re.finditer(pattern, code):
+        at = match.start(2)
+        spec, line = _string_at(plain, at), _line_of(code, at)
+        for k, item in enumerate(match.group(1).split(",")):
+            name = item.split(":")[0].strip()
+            if name:
+                found.append((at, k, [line, spec, name]))
+    return [entry for _, _, entry in sorted(found, key=lambda e: (e[0], e[1]))]
+
+
+def js_calls(rel):
+    """[line, name] for each call of a module: a dotted name before "(", not in a comment or a
+    string, and not the name of a function that the module defines there."""
+    _, code = _js_scan(_js_text(rel))
+    found = []
+    pattern = rf"(?<![\w$.])((?:{_IDENT}\s*\.\s*)*{_IDENT})\s*\("
+    for match in re.finditer(pattern, code):
+        name = re.sub(r"\s+", "", match.group(1))
+        before = code[max(0, match.start() - 20) : match.start()]
+        if name in _JS_NOT_CALLS or re.search(r"\bfunction\s*\*?\s*$", before):
+            continue
+        if _defines(code, match.end() - 1):
+            continue
+        found.append([_line_of(code, match.start()), name])
+    return found
+
+
+def _defines(code, open_at):
+    """True when the parentheses that open at open_at are followed by `{`: a method definition
+    such as `exec(cmd) {`, not a call."""
+    depth = 0
+    for m in range(open_at, len(code)):
+        depth += {"(": 1, ")": -1}.get(code[m], 0)
+        if depth == 0:
+            rest = code[m + 1 :].lstrip()
+            return rest.startswith("{")
+    return False
+
+
+def js_namespace_uses(rel):
+    """[line, specifier, name] for each `ns.name` of a module, where ns is bound by
+    `import * as ns from "x"` or `const ns = require("x")`."""
+    plain, code = _js_scan(_js_text(rel))
+    bound = {}
+    patterns = (
+        rf"\bimport\s*\*\s*as\s+({_IDENT})\s+from\s*(['\"`])",
+        rf"\b(?:const|let|var)\s+({_IDENT})\s*=\s*require\s*\(\s*(['\"`])",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, code):
+            bound[match.group(1)] = _string_at(plain, match.start(2))
+    found = []
+    for name, spec in bound.items():
+        for use in re.finditer(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*({_IDENT})", code):
+            found.append((use.start(), [_line_of(code, use.start()), spec, use.group(1)]))
+    return [entry for _, entry in sorted(found, key=lambda e: e[0])]
+
+
+# --- the bash part: the files that a module file sources -----------------------------------------
+
+_SOURCE = re.compile(r"^\s*(?:source|\.)\s+(.+?)\s*(?:\s#.*)?$")
+_HERE = re.compile(
+    r'\$\(dirname\s+"?\$(?:0|\{BASH_SOURCE(?:\[0\])?\})"?\)|\$\{(?:BASH_SOURCE|0)%/\*\}'
+)
+
+
+def bash_sources(table, rel):
+    """[line, file] for each module file that the file `rel` sources (`source` or `.`), with the
+    path read from the repo top or, when it starts with the folder of the script, from that
+    folder. A path outside the code files is not a module and is left out."""
+    modules = set(code_files(table))
+    found = []
+    for number, line in shell_lines(rel):
+        match = _SOURCE.match(line)
+        if not match:
+            continue
+        token = _HERE.sub(posixpath.dirname(rel) or ".", match.group(1)).replace('"', "")
+        token = token.replace("'", "")
+        if token.startswith("/"):
+            continue
+        target = posixpath.normpath(token)
+        if target in modules:
+            found.append([number, target])
+    return found
+
+
 # --- the R part: the tables, modules and code facts of an R package ------------------------------
 
 R_SUFFIXES = (".R", ".r")
+# The tail of the fault of a call that makes names which the rules cannot read.
+MADE = "makes names that the rules cannot read; write each one as NAME <- function(...)"
 # A [modules] key with one of these characters is a glob.
 GLOB = re.compile(r"[*?[]")
 # A valid module name of [modules].
@@ -343,7 +666,13 @@ NAMESPACE = "NAMESPACE"
 # The R code that reads the files and NAMESPACE: the repo top is its argument, the files come on
 # stdin. Each output line is tab-separated: file, kind, then the fields of the kind. The fields are
 # escaped as R shows a string, so a tab or a line end in a name does not split a line.
-#   def <name> <generic|plain> <line>   a top-level `name <- function` or `name = function`
+#   def <name> <generic|plain> <line>   a top-level `name <- function` or `name = function`, or
+#                                `assign` or `delayedAssign` of a function with a fixed name, into
+#                                the package
+#   made <call> <line>           a call at the top of the file, outside a function or local(), that
+#                                makes names of the package which cannot be read: assign or
+#                                delayedAssign with a name that is not fixed, makeActiveBinding with
+#                                one, or list2env into the package
 #   use <name> <line>            a symbol, function call or %op%, not after $, @, :: or :::;
 #                                a symbol that an enclosing function binds (a formal argument,
 #                                a loop variable, or a `<-` or `=` target at any depth of its
@@ -371,6 +700,70 @@ fail <- function(rel, e) {
   cat(rel, "\terror\t", gsub("[\t\r]", " ", text), "\n", sep = "")
 }
 unquote <- function(x) gsub("^[`'\"]|[`'\"]$", "", x)
+makers <- c("assign", "delayedAssign", "makeActiveBinding", "list2env")
+# head_name: the name of the called function, also as base::name; "" for another call.
+head_name <- function(h) {
+  if (is.symbol(h)) return(as.character(h))
+  if (is.call(h) && as.character(h[[1]])[1] %in% c("::", ":::")) return(as.character(h[[3]]))
+  ""
+}
+# home: TRUE when the target environment of a call is the package: none is given, or environment()
+# or topenv() with no argument.
+home <- function(env) {
+  if (is.null(env)) return(TRUE)
+  is.call(env) && length(env) == 1L && head_name(env[[1]]) %in% c("environment", "topenv")
+}
+# made_kind CALL NAME: for a maker call, "def" and the name of assign("name", function ...) into the
+# package, "made" for names into the package that cannot be read, or "" for no name of the package.
+made_kind <- function(e, name) {
+  m <- tryCatch(match.call(get(name, baseenv()), e), error = function(err) NULL)
+  if (is.null(m)) return(list("made", ""))
+  to_home <- switch(name,
+    assign = is.null(m$pos) && home(m$envir),
+    delayedAssign = home(m$assign.env),
+    makeActiveBinding = home(m$env),
+    list2env = !is.null(m$envir) && home(m$envir)
+  )
+  if (!to_home) return(list("", ""))
+  key <- if (name == "list2env") NULL else if (name == "makeActiveBinding") m$sym else m$x
+  # makeActiveBinding evaluates its name: a variable is not fixed, quote(NAME) is.
+  if (is.call(key) && identical(key[[1]], as.name("quote")) && is.symbol(key[[2]])) {
+    key <- as.character(key[[2]])
+  }
+  if (!is.character(key) || length(key) != 1L) return(list("made", ""))
+  value <- m$value
+  fun <- is.call(value) && identical(value[[1]], as.name("function"))
+  if (name %in% c("assign", "delayedAssign") && fun) {
+    return(list("def", key, if ("UseMethod" %in% all.names(value)) "generic" else "plain"))
+  }
+  list("", "")
+}
+# walk EXPR LINE: emits the defs and the made calls in an expression at the top of a file, outside
+# the bodies of functions and of local(), which make no names of the package. A line of a block is
+# its own.
+walk <- function(rel, e, line) {
+  if (!is.call(e)) return(invisible())
+  name <- head_name(e[[1]])
+  if (name %in% c("function", "local")) return(invisible())
+  refs <- attr(e, "srcref")
+  if (identical(name, "{") && !is.null(refs)) {
+    for (i in seq_along(e)[-1]) walk(rel, e[[i]], refs[[i]][1L])
+    return(invisible())
+  }
+  if (name %in% makers) {
+    kind <- made_kind(e, name)
+    if (kind[[1]] == "def") {
+      emit(rel, "def", kind[[2]], kind[[3]], line)
+      defined <<- c(defined, kind[[2]])
+    } else if (kind[[1]] == "made") {
+      emit(rel, "made", name, line)
+    }
+  }
+  args <- as.list(e)[-1]
+  for (i in seq_along(args)) {
+    if (!identical(args[[i]], quote(expr = ))) walk(rel, args[[i]], line)
+  }
+}
 defined <- character()
 for (rel in rels) {
   path <- file.path(root, rel)
@@ -385,6 +778,7 @@ for (rel in rels) {
   starts <- vapply(attr(exprs, "srcref"), function(ref) ref[1L], 1L)
   for (k in seq_along(exprs)) {
     e <- exprs[[k]]
+    walk(rel, e, starts[k])
     if (!is.call(e) || length(e) != 3L) next
     if (!(as.character(e[[1]])[1] %in% c("<-", "=", "<<-"))) next
     lhs <- e[[2]]
@@ -619,6 +1013,8 @@ def r_facts(rule, files):
         elif rel in found and fields[0] == "error":
             faults.append(f"{rule}: {rel}: does not parse: {fields[1]}")
             del found[rel]
+        elif rel in found and fields[0] == "made":
+            faults.append(f"{rule}: {rel}:{fields[2]}: {fields[1]} {MADE}")
         elif rel in found:
             _code_row(found[rel], *fields)
     return found, namespace, faults
@@ -628,15 +1024,19 @@ def _r_rows(rule, files):
     """The output lines of R_READER for the files; a missing or failed Rscript is a TableError."""
     if shutil.which("Rscript") is None:
         raise TableError(f"{rule}: Rscript is required and was not found")
-    done = subprocess.run(
-        ["Rscript", "--vanilla", "-e", R_READER, str(ROOT)],
-        input="".join(f"{rel}\n" for rel in files),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    # The code goes in a file: Rscript -e takes a text of a few thousand characters only.
+    with tempfile.TemporaryDirectory() as folder:
+        script = pathlib.Path(folder, "reader.R")
+        script.write_text(R_READER, encoding="utf-8")
+        done = subprocess.run(
+            ["Rscript", "--vanilla", str(script), str(ROOT)],
+            input="".join(f"{rel}\n" for rel in files),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     if done.returncode != 0:
         lines = done.stderr.strip().splitlines() or [f"exit code {done.returncode}"]
         raise TableError(f"{rule}: Rscript failed: {lines[-1]}")

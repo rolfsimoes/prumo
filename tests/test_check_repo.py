@@ -25,8 +25,9 @@ from tests.runner_helpers import (
 pytestmark = pytest.mark.unit
 
 USAGE = [
-    "usage: python3 -m prumo check DIR [--release] [--tag TAG]",
-    "       python3 -m prumo init DIR [--language LANGUAGE]",
+    "usage: prumo check [DIR] [--release] [--tag TAG]",
+    "       prumo init [DIR] [--language LANGUAGE]",
+    "       prumo rule RNN [DIR]",
 ]
 
 
@@ -56,12 +57,6 @@ def test_no_argument_prints_the_usage():
     assert err.splitlines() == USAGE
 
 
-def test_check_without_a_folder_prints_the_usage():
-    code, _, err = run_check_in_err(ROOT, "check")
-    assert code == 2
-    assert err.splitlines() == USAGE
-
-
 def test_missing_folder_prints_the_usage(tmp_path):
     code, _, err = run_check_in_err(ROOT, "check", tmp_path / "nothing")
     assert code == 2
@@ -87,32 +82,6 @@ def test_checker_is_the_prumo_package_and_tools_is_gone():
     assert (ROOT / "prumo" / "__init__.py").is_file()
     assert (ROOT / "prumo" / "__main__.py").is_file()
     assert not (ROOT / "tools").exists()
-
-
-MISSING_TOML = [
-    (["pyproject.toml"], "pyproject.toml"),
-    (["rules.toml"], "rules.toml"),
-    (["rules.toml", "pyproject.toml"], "rules.toml"),
-]
-
-
-@pytest.mark.parametrize(("missing", "named"), MISSING_TOML)
-def test_run_outside_a_prumo_tree_names_the_missing_file(tmp_path, missing, named):
-    folder = tmp_path / "installed"
-    folder.mkdir()
-    for name in ["__init__.py", "__main__.py"]:
-        write(folder, f"prumo/{name}", (ROOT / "prumo" / name).read_text())
-    for name in ["rules.toml", "pyproject.toml"]:
-        if name not in missing:
-            write(folder, name, (ROOT / name).read_text())
-    code, out, err = run_check_in_err(folder, "check", make_sample(tmp_path))
-    assert code == 2
-    assert out == []
-    assert "Traceback" not in err
-    assert err.splitlines() == [
-        f"prumo: {named} not found next to the prumo package; "
-        "run python3 -m prumo check DIR from a prumo clone"
-    ]
 
 
 # --- prumo itself ----------------------------------------------------------------------------
@@ -321,13 +290,63 @@ def test_exception_for_a_rule_listed_in_rules_is_a_fault(tmp_path, light):
         'prefixes = { backend = "bck" }',
         'contracts = { op = { generics = [".op_*"], classes = ["build"] } }',
         'layers = [["app"], ["core"]]',
+        'layers = [["app"], ["core"]]\ncommon = ["util"]',
     ],
 )
-def test_the_keys_prefixes_contracts_and_layers_are_accepted(tmp_path, extra, light):
+def test_the_keys_prefixes_contracts_layers_and_common_are_accepted(tmp_path, extra, light):
     repo = make_sample(tmp_path, toml=decl(extra=extra))
     code, out, err = run_release_err(repo, prumo=light)
     assert not [line for line in out if "unknown key" in line], out
     assert "Traceback" not in err
+
+
+def test_the_key_private_with_a_list_of_paths_is_accepted(tmp_path, light):
+    extra = 'private = [".github/workflows/a.yml", "notes/b.txt"]'
+    repo = make_sample(tmp_path, toml=decl(extra=extra))
+    code, out = run_release(repo, prumo=light)
+    assert code == 0, out
+    assert not [line for line in out if "private" in line], out
+
+
+@pytest.mark.parametrize("value", ['"a.yml"', "[1, 2]", "true", '["a.yml", 3]'])
+def test_the_key_private_that_is_not_a_list_of_texts_is_a_fault(tmp_path, value, light):
+    repo = make_sample(tmp_path, toml=decl(extra=f"private = {value}"))
+    code, out = run_release(repo, prumo=light)
+    assert code == 1, out
+    assert f"{DECLARATION}: 'private' must be a list of paths" in out, out
+
+
+@pytest.mark.parametrize("entry", ["", "notes/", ".github/"])
+def test_an_entry_of_private_that_is_empty_or_a_folder_is_a_fault(tmp_path, entry, light):
+    repo = make_sample(tmp_path, toml=decl(extra=f'private = ["a.yml", "{entry}"]'))
+    code, out = run_release(repo, prumo=light)
+    assert code == 1, out
+    assert f"{DECLARATION}: 'private' entry '{entry}' is not a file path" in out, out
+
+
+@pytest.mark.parametrize("entry", ["./a.yml", "/a.yml", "../a.yml", "a/../b.yml", "notes"])
+def test_an_entry_of_private_that_is_not_a_plain_path_of_a_file_is_a_fault(tmp_path, entry, light):
+    repo = make_sample(tmp_path, toml=decl(extra=f'private = ["{entry}"]'))
+    (repo / "notes").mkdir()
+    (repo / "notes" / "x.txt").write_text("x\n")
+    code, out = run_release(repo, prumo=light)
+    assert code == 1, out
+    assert f"{DECLARATION}: 'private' entry '{entry}' is not a file path" in out, out
+
+
+def test_an_entry_of_private_with_a_part_too_long_is_a_fault_and_no_traceback(tmp_path, light):
+    entry = "x" * 5000 + "/y"
+    repo = make_sample(tmp_path, toml=decl(extra=f'private = ["{entry}"]'))
+    code, out = run_release(repo, prumo=light)
+    assert code == 1, out
+    assert f"{DECLARATION}: 'private' entry '{entry}' is not a file path" in out, out
+    assert not [line for line in out if "Traceback" in line], out
+
+
+def test_an_entry_of_private_for_a_file_not_there_yet_is_accepted(tmp_path, light):
+    repo = make_sample(tmp_path, toml=decl(extra='private = ["docs/later.md"]'))
+    code, out = run_release(repo, prumo=light)
+    assert not [line for line in out if "private" in line], out
 
 
 def test_another_key_beside_them_is_still_an_unknown_key_fault(tmp_path, light):

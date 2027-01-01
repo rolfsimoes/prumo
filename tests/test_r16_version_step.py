@@ -1,11 +1,10 @@
 """The R16 version step reference (references/), run against temporary git repos."""
 
 import re
-import subprocess
 
 import pytest
 
-from tests.helpers import ROOT, git, reference_env, run_pytest, write
+from tests.helpers import ROOT, git, reference_env, run_ok, run_pytest, write
 
 REL = "test_r16_version_step.py"
 REFERENCE = ROOT / "references" / REL
@@ -20,10 +19,7 @@ def pyproject(version):
 
 def sha_of(repo):
     """The full sha of HEAD."""
-    done = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
-    )
-    return done.stdout.strip()
+    return run_ok(["git", "rev-parse", "HEAD"], cwd=repo).strip()
 
 
 def commit(repo, text=None, tags=()):
@@ -271,14 +267,7 @@ def test_a_tag_on_the_head_commit_is_not_reachable_from_the_base_and_is_ignored(
 
 def current_branch(repo):
     """The name of the checked out branch."""
-    done = subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return done.stdout.strip()
+    return run_ok(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo).strip()
 
 
 def main_with_a_tag_elsewhere(tmp_path, orphan):

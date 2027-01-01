@@ -1,12 +1,17 @@
 # prumo R16: the version moves one step per release.
-"""The version of pyproject.toml is the base version or one allowed step above the last tag."""
+"""The version is the base version or one allowed step above the last tag.
 
+The version file is the one of the declared language: `pyproject.toml`, `VERSION`,
+`package.json` or `DESCRIPTION`.
+"""
+
+import json
 import os
 import re
 import subprocess
 
 import pytest
-from files import PYPROJECT, ROOT, python_version
+from files import PYPROJECT, ROOT, language, python_version
 
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
@@ -35,9 +40,47 @@ def level(version, last):
     return steps(last).index(version) if version in steps(last) else None
 
 
+def pyproject_value(text):
+    return python_version(text)
+
+
+def bash_value(text):
+    return text.split("\n", 1)[0].strip() or None
+
+
+def javascript_value(text):
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    value = data.get("version") if isinstance(data, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def r_value(text):
+    rows = [line for line in text.splitlines() if line.startswith("Version:")]
+    return (rows[0][len("Version:") :].strip() or None) if rows else None
+
+
+# The version file of each language and the reader of its text.
+READERS = {
+    "python": (PYPROJECT, pyproject_value),
+    "bash": ("VERSION", bash_value),
+    "javascript": ("package.json", javascript_value),
+    "r": ("DESCRIPTION", r_value),
+}
+
+
+def version_file():
+    """The name of the version file of the declared language."""
+    if language() not in READERS:
+        pytest.fail(f"no version file for language {language()!r}", pytrace=False)
+    return READERS[language()][0]
+
+
 def version_of(text):
-    """The [project] version of a pyproject text, as a tuple, or None."""
-    value = python_version(text)
+    """The version in the text of the version file, as a tuple, or None."""
+    value = READERS[language()][1](text)
     return None if value is None else parse(value)
 
 
@@ -69,7 +112,7 @@ def base_version(sha):
         pytest.skip("not a git work tree: no base to compare")
     if set(sha) == {"0"} or git("cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
         pytest.skip("no base: PRUMO_BASE_SHA is not a commit of this repo")
-    shown = git("show", f"{sha}:./{PYPROJECT}")
+    shown = git("show", f"{sha}:./{version_file()}")
     return version_of(shown.stdout) if shown.returncode == 0 else None
 
 
@@ -78,8 +121,9 @@ def test_version_is_the_base_or_one_allowed_step_above_the_last_tag():
     base = base_version(sha)
     if base is None:
         return
-    head = version_of((ROOT / PYPROJECT).read_text(encoding="utf-8"))
-    assert head is not None, f"no version in [project] of {PYPROJECT}"
+    name = version_file()
+    head = version_of((ROOT / name).read_text(encoding="utf-8"))
+    assert head is not None, f"no version in {name}"
     last = last_tag(sha)
     ok = allowed(base, last)
     tag = "no tag" if last is None else f"tag v{text_of(last)}"

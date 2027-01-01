@@ -47,10 +47,10 @@ NAMES = [
     "AGENTS" + ".md",
     "CLAUDE" + ".md",
     "llms" + ".txt",
-    "sync-fork" + ".yml",
-    "upstream-pr" + ".yml",
-    "mirror" + ".yml",
 ]
+# A file the repo declares private; prumo knows its name only from the declaration.
+PRIVATE_FILE = ".github/workflows/" + "flow" + ".yml"
+PRIVATE_NAME = "flow" + ".yml"
 
 
 def make_repo(tmp_path, mode, extra=None):
@@ -296,7 +296,7 @@ def test_r08_reads_a_multi_line_list_and_a_quoted_text_with_a_double_quote(tmp_p
 
 
 def test_r08_still_checks_when_the_declaration_has_a_multi_line_list(tmp_path):
-    text = f'language = "python"\n{MULTI_LINE}\n[exceptions]\nR07 = "a \\"b\\" c"\n'
+    text = f'language = "python"\nprivate = []\n{MULTI_LINE}\n[exceptions]\nR07 = "a \\"b\\" c"\n'
     repo = make_repo(tmp_path, "git", {DECLARATION: text, "docs/a.txt": f"see {NAMES[1]}\n"})
     out = ref_fails(repo, R08, f"docs/a.txt: {NAMES[1]}")
     assert "skipped" not in out, out
@@ -467,14 +467,67 @@ def test_r08_every_name_of_a_file_is_reported(tmp_path):
     ref_fails(repo, R08, f"docs/a.txt: {NAMES[0]}", f"docs/a.txt: {NAMES[2]}")
 
 
-def test_r08_dependabot_is_exempt(tmp_path):
-    text = f"# {NAMES[0]} {NAMES[5]}\nversion: 2\n"
-    repo = make_repo(tmp_path, "git", {".github/dependabot.yml": text})
+def private_decl(*paths):
+    """A declaration that lists these paths as private."""
+    return "private = [" + ", ".join(f'"{p}"' for p in paths) + "]\n"
+
+
+def test_r08_a_declared_private_file_is_not_read(tmp_path):
+    files = {DECLARATION: private_decl(PRIVATE_FILE), PRIVATE_FILE: f"# {NAMES[0]}\n"}
+    ref_passes(make_repo(tmp_path, "git", files), R08)
+
+
+def test_r08_an_undeclared_file_is_read(tmp_path):
+    repo = make_repo(tmp_path, "git", {".github/dependabot.yml": f"# {NAMES[0]}\nversion: 2\n"})
+    ref_fails(repo, R08, f".github/dependabot.yml: {NAMES[0]}")
+
+
+def test_r08_the_name_of_a_declared_private_file_is_forbidden(tmp_path):
+    files = {
+        DECLARATION: private_decl(PRIVATE_FILE),
+        PRIVATE_FILE: "on: push\n",
+        "docs/a.txt": f"see {PRIVATE_NAME}\n",
+    }
+    ref_fails(make_repo(tmp_path, "git", files), R08, f"docs/a.txt: {PRIVATE_NAME}")
+
+
+def test_r08_without_the_private_key_skips_with_the_transition_reason(tmp_path):
+    # In 0.13.0 a repo that has not declared `private` yet is not failed on its flow files.
+    repo = make_repo(tmp_path, "git", {DECLARATION: 'language = "python"\n'})
+    ref_skips(repo, R08, "declare private in .prumo.toml; from 0.14.0 this skip ends")
+
+
+@pytest.mark.parametrize(
+    ("text", "fault"),
+    [
+        ("run the check before each push\n", False),
+        ("see docs/check for the steps\n", True),
+        ("the file `check` is private\n", False),
+        ("see " + "flow" + ".yml\n", True),
+        ("see my" + "flow" + ".yml or " + "flow" + ".yml.bak\n", False),
+    ],
+)
+def test_r08_a_private_base_name_counts_only_as_a_file_name(tmp_path, text, fault):
+    files = {
+        DECLARATION: private_decl("docs/check", PRIVATE_FILE),
+        "docs/check": "steps\n",
+        PRIVATE_FILE: "on: push\n",
+        "notes.txt": text,
+    }
+    repo = make_repo(tmp_path, "git", files)
+    if fault:
+        ref_fails(repo, R08, "notes.txt: ")
+    else:
+        ref_passes(repo, R08)
+
+
+def test_r08_a_workflow_name_is_nothing_special_without_the_declaration(tmp_path):
+    repo = make_repo(tmp_path, "git", {"docs/a.txt": "see " + "release" + ".yml\n"})
     ref_passes(repo, R08)
 
 
 def test_r08_skipped_paths_are_not_read(tmp_path):
-    files = {rel: f"see {NAMES[0]} {NAMES[2]} {NAMES[5]}\n" for rel in SKIPPED_PATHS}
+    files = {rel: f"see {NAMES[0]} {NAMES[2]}\n" for rel in SKIPPED_PATHS}
     ref_passes(make_repo(tmp_path, "git", files), R08)
 
 
@@ -486,8 +539,29 @@ def test_r08_still_fails_outside_the_private_folder(tmp_path):
 
 
 def test_r08_other_workflow_files_are_read(tmp_path):
-    repo = make_repo(tmp_path, "git", {".github/workflows/x.yml": f"# {NAMES[3]}\n"})
+    repo = make_repo(tmp_path, "git", {".github/workflows/x.yml": f"# {NAMES[0]}\n"})
     ref_fails(repo, R08, ".github/workflows/x.yml")
+
+
+# --- R09 -----------------------------------------------------------------------------------------
+
+R09 = "test_r09_agent_files_root.py"
+
+
+def test_r09_agent_files_at_the_top_pass(tmp_path):
+    files = {name: "x\n" for name in NAMES}
+    ref_passes(make_repo(tmp_path, "git", files), R09)
+
+
+def test_r09_an_agent_file_below_the_top_is_a_fault(tmp_path):
+    files = {f"docs/{NAMES[0]}": "x\n", f"a/b/{NAMES[2]}": "x\n", "docs/notes.md": "x\n"}
+    repo = make_repo(tmp_path, "git", files)
+    ref_fails(repo, R09, f"R09: docs/{NAMES[0]}", f"R09: a/b/{NAMES[2]}")
+
+
+def test_r09_fails_outside_a_git_work_tree(tmp_path):
+    repo = make_repo(tmp_path, "plain")
+    ref_fails(repo, R09, not_git_line("R09", repo))
 
 
 def test_r08_a_binary_file_is_not_read(tmp_path):
@@ -525,23 +599,26 @@ def test_r08_excepted_skips_with_or_without_git(tmp_path, mode):
     ids=["empty", "blank", "other-rule", "only-a-version", "no-exceptions", "empty-file"],
 )
 def test_r08_runs_without_an_r08_exception(tmp_path, toml):
+    toml = "private = []\n" + toml
     repo = make_repo(tmp_path, "git", {DECLARATION: toml, "docs/a.txt": f"see {NAMES[1]}\n"})
     out = ref_fails(repo, R08, f"docs/a.txt: {NAMES[1]}")
     assert "skipped" not in out, out
 
 
 def test_r08_an_exception_written_as_a_list_does_not_skip(tmp_path):
-    toml = '[exceptions]\nR08 = ["a", "b"]\n'
+    toml = 'private = []\n[exceptions]\nR08 = ["a", "b"]\n'
     repo = make_repo(tmp_path, "git", {DECLARATION: toml, "docs/a.txt": f"see {NAMES[1]}\n"})
     out = ref_fails(repo, R08, f"docs/a.txt: {NAMES[1]}")
     assert "skipped" not in out, out
 
 
-def test_r08_runs_without_the_declaration_file(tmp_path):
+TRANSITION = "declare private in .prumo.toml; from 0.14.0 this skip ends"
+
+
+def test_r08_without_the_declaration_file_skips_with_the_transition_reason(tmp_path):
     repo = make_repo(tmp_path, "git", {DECLARATION: None, "docs/a.txt": f"see {NAMES[1]}\n"})
     assert not (repo / DECLARATION).exists()
-    ref_fails(repo, R08, f"docs/a.txt: {NAMES[1]}")
-    ref_passes(make_repo(tmp_path / "clean", "git", {DECLARATION: None}), R08)
+    ref_skips(repo, R08, TRANSITION)
 
 
 @pytest.mark.parametrize(
@@ -549,10 +626,9 @@ def test_r08_runs_without_the_declaration_file(tmp_path):
     ['exceptions = "x"\n', b"\xff\xfe\x00bad", "this is [ not toml\n"],
     ids=["not-a-table", "not-utf8", "not-toml"],
 )
-def test_r08_ignores_an_unreadable_declaration(tmp_path, toml):
+def test_r08_with_an_unreadable_declaration_skips_with_the_transition_reason(tmp_path, toml):
     repo = make_repo(tmp_path, "git", {DECLARATION: toml})
-    out = ref_passes(repo, R08)
-    assert "passed" in out, out
+    out = ref_skips(repo, R08, TRANSITION)
     assert "error" not in out.lower(), out
 
 

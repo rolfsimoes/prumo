@@ -17,7 +17,6 @@ from tests.helpers import (
     ref_passes,
     run_ref,
 )
-from tests.runner_helpers import mirror_drops
 from tests.test_shared_references import not_git_line
 
 R19 = "test_r19_decisions.py"
@@ -213,7 +212,10 @@ def test_a_hit_that_spans_a_line_break_is_reported_at_the_line_where_it_starts(t
 
 # --- the files that are read ---------------------------------------------------------------------
 
-# Paths from the repo top, inside and outside what the public mirror leaves out.
+# Paths from the repo top. The private files are the agent files (any folder), the top folder
+# .prumo/ and the paths the declaration lists in `private`; R19 reads the others.
+AGENT_NAMES = {"AGENTS.md", "CLAUDE.md", "llms.txt"}
+DECLARED = [".github/dependabot.yml", ".github/workflows/flow.yml"]
 PATHS = [
     "AGENTS.md",
     "CLAUDE.md",
@@ -221,34 +223,46 @@ PATHS = [
     "docs/AGENTS.md",
     "sub/CLAUDE.md",
     "a/b/llms.txt",
-    ".prumo.toml",
     ".prumo/check",
     ".prumo/tests/test_x.py",
     ".prumo/note.txt",
-    ".github/dependabot.yml",
-    ".github/workflows/sync-fork.yml",
-    ".github/workflows/upstream-pr.yml",
-    ".github/workflows/mirror.yml",
-    ".github/workflows/prumo.yml",
+    *DECLARED,
     ".github/workflows/check.yml",
     ".github/workflows/other.yml",
     ".github/ISSUE_TEMPLATE/dependabot.yml",
     "sub/.github/dependabot.yml",
     "sub/.prumo/note.txt",
-    "docs/prumo.yml",
+    "docs/flow.yml",
     "docs/AGENTS.md.txt",
     "README.md",
     "src/mod.py",
 ]
 
 
-def test_the_files_read_are_those_that_the_public_mirror_keeps(tmp_path):
+def is_private(path):
+    name = path.rsplit("/", 1)[-1]
+    return name in AGENT_NAMES or path.startswith(".prumo/") or path in DECLARED
+
+
+def test_the_files_read_are_the_public_ones_of_the_declaration(tmp_path):
     bad = say("the", "owner", "decided") + "\n"
-    repo = make_repo(tmp_path, "git", {path: bad for path in PATHS})
+    files = {path: bad for path in PATHS}
+    listed = ", ".join(f'"{p}"' for p in DECLARED)
+    files[".prumo.toml"] = f'# {bad}language = "python"\nprivate = [{listed}]\n'
+    repo = make_repo(tmp_path, "git", files)
     code, out = run_ref(repo, R19)
     assert code == 1, out
     reported = {line.split(":")[1].strip() for line in hit_lines(out)}
-    assert reported == {path for path in PATHS if not mirror_drops(path)}, out
+    expected = {path for path in PATHS if not is_private(path)} | {".prumo.toml"}
+    assert reported == expected, out
+
+
+def test_without_the_declaration_no_workflow_is_private(tmp_path):
+    bad = say("the", "owner", "decided") + "\n"
+    repo = make_repo(tmp_path, "git", {".github/workflows/flow.yml": bad})
+    failed = run_ref(repo, R19)
+    assert failed[0] == 1, failed[1]
+    assert ".github/workflows/flow.yml" in failed[1]
 
 
 def test_a_file_that_is_not_utf8_text_is_not_read(tmp_path):

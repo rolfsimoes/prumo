@@ -21,23 +21,25 @@ TESTS = {
     "R06": ["test_r06_restricted.py"],
     "R07": ["test_r07_no_site_data.py"],
     "R08": ["test_r08_self_contained.py"],
+    "R09": ["test_r09_agent_files_root.py"],
     "R10": ["test_r10_lint.py"],
     "R15": ["test_r15_release_tag.py"],
     "R16": ["test_r16_semver.py", "test_r16_version_step.py"],
-    "R18": ["test_r18_claude_md.py", "test_r18_llms_covers_code.py"],
+    "R18": ["test_r18_claude_md.py", "test_r18_llms_covers_code.py", "test_r18_private_tests.py"],
     "R19": ["test_r19_decisions.py"],
     "R20": ["test_r20_contracts.py"],
 }
 RULE_LANGUAGES = {
-    "R01": ["python", "bash", "r"],
-    "R02": ["python", "bash", "r"],
-    "R03": ["python", "r"],
-    "R06": ["python"],
+    "R01": ALL,
+    "R02": ALL,
+    "R03": ALL,
+    "R06": ALL,
     "R07": ALL,
     "R08": ALL,
+    "R09": ALL,
     "R10": ALL,
     "R15": ALL,
-    "R16": ["python"],
+    "R16": ALL,
     "R18": ALL,
     "R19": ALL,
     "R20": ["r"],
@@ -67,14 +69,14 @@ TITLES = {
     "R12": "Each check failure names its id",
     "R13": "Docs links resolve",
     "R14": "Mutation tests",
-    "R15": "Release check contract (check.yml)",
+    "R15": "Release tag matches the version",
     "R16": "Semantic versioning",
     "R17": "llms.txt follows the llms.txt format",
     "R18": "Private tests",
     "R19": "Decisions as rule and reason",
     "R20": "Complete S3 contracts",
 }
-FIELDS = ["Concept:", "Rule:", "Why:", "Checked by:", "Source:"]
+FIELDS = ["Concept:", "Rule:", "Why:", "Fix:", "Checked by:", "Source:"]
 # A reference is not a copy: it runs from prumo's own tree, so the first line says what it checks
 # and no more. The line starts "# prumo R07: " with the ids of the rules that list the file, and
 # ends with a dot.
@@ -111,8 +113,8 @@ def test_version_file_is_gone_and_the_references_folder_holds_the_references():
     assert (REFERENCES / "test_r07_no_site_data.py").is_file()
 
 
-def test_the_version_is_0_12_1_with_check_scripts_that_drop_cdpath():
-    assert pyproject()["project"]["version"] == "0.12.1"
+def test_the_version_is_0_13_0_with_check_scripts_that_drop_cdpath():
+    assert pyproject()["project"]["version"] == "0.13.0"
     declared = tomllib.loads((ROOT / DECLARATION).read_text())
     assert "version" not in declared
 
@@ -122,7 +124,7 @@ def test_pyproject_is_a_package():
     assert data["build-system"]["build-backend"] == "setuptools.build_meta"
     assert any(req.startswith("setuptools") for req in data["build-system"]["requires"])
     project = data["project"]
-    assert project["name"] == "prumo"
+    assert project["name"] == "prumo-bot"
     assert project["version"] == version()
     assert project["requires-python"] == ">=3.11"
     assert "MIT" in str(project["license"])
@@ -165,9 +167,14 @@ def test_r17_is_an_optional_map_checked_by_the_checker():
 
 def test_r18_is_optional_private_tests():
     rule = next(r for r in rules() if r["id"] == "R18")
-    assert rule["concept"] == "Testing what the mirror leaves out"
+    assert rule["concept"] == "Testing the private files"
     assert rule["mandatory"] is False
-    assert rule["files"] == ["files.py", "test_r18_claude_md.py", "test_r18_llms_covers_code.py"]
+    assert rule["files"] == [
+        "files.py",
+        "test_r18_claude_md.py",
+        "test_r18_llms_covers_code.py",
+        "test_r18_private_tests.py",
+    ]
     assert rule["languages"] == ALL
     assert "release" not in rule
 
@@ -232,6 +239,16 @@ def test_rules_md_section_fields(rule_id):
         assert any(line.startswith(field) for line in lines), field
 
 
+@pytest.mark.parametrize("rule_id", IDS)
+def test_rules_md_fix_comes_right_after_why(rule_id):
+    # `prumo rule RNN` prints Rule, Why and Fix: the builder reads what to do after the reason.
+    text = (ROOT / "RULES.md").read_text()
+    sections = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
+    lines = next(s for s in sections if s.startswith(rule_id + " ")).splitlines()
+    why = next(i for i, line in enumerate(lines) if line.startswith("Why:"))
+    assert lines[why + 1].startswith("Fix: ") and len(lines[why + 1]) > len("Fix: "), lines
+
+
 def test_listed_files_exist():
     assert listed_files()
     for path in listed_files():
@@ -248,7 +265,21 @@ def test_the_reference_tests_of_each_rule():
 def test_the_helpers_are_listed_by_the_rules_that_use_them():
     listed = listed_files()
     assert set(listed) & HELPERS == HELPERS
-    every = ["R01", "R02", "R03", "R06", "R07", "R08", "R10", "R15", "R16", "R18", "R19", "R20"]
+    every = [
+        "R01",
+        "R02",
+        "R03",
+        "R06",
+        "R07",
+        "R08",
+        "R09",
+        "R10",
+        "R15",
+        "R16",
+        "R18",
+        "R19",
+        "R20",
+    ]
     assert listed["files.py"] == every
     assert listed["architecture.py"] == ["R01", "R02", "R03", "R06", "R20"]
 
@@ -325,6 +356,36 @@ def test_reference_lines_are_at_most_100_characters():
             if len(line) > 100:
                 long.append(f"{path.name}:{number}")
     assert not long, long
+
+
+def time_limits_in(text):
+    """The lines of the time limits a Python text sets: a `timeout` keyword, signal.alarm or
+    signal.setitimer, by any import name."""
+    tree = ast.parse(text)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if any(k.arg == "timeout" for k in node.keywords):
+                found.append(node.lineno)
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name in ("alarm", "setitimer"):
+                found.append(node.lineno)
+    return found
+
+
+def test_the_time_limit_guard_sees_each_form():
+    text = (
+        "import signal\nimport subprocess as sp\nfrom signal import alarm\n\n"
+        "sp.run(['x'], timeout=5)\nsignal.alarm(3)\nalarm(2)\nsignal.setitimer(0, 1)\n"
+    )
+    assert time_limits_in(text) == [5, 6, 7, 8]
+
+
+def test_no_reference_has_a_time_limit_of_its_own():
+    """PRUMO_TIMEOUT is the one limit. A second one gave a slow git the fault of another problem."""
+    limited = [p.name for p in sorted(REFERENCES.glob("*.py")) if time_limits_in(p.read_text())]
+    assert not limited, limited
 
 
 def rules_md_section(rule_id):
@@ -439,7 +500,7 @@ def test_the_catalog_files_are_names_in_the_references_folder():
 def test_the_declaration_of_prumo_is_public_and_sits_at_the_top():
     declared = tomllib.loads((ROOT / DECLARATION).read_text())
     assert declared["language"] == "python"
-    keys = {"language", "rules", "exceptions", "package", "pure", "prefix", "code"}
+    keys = {"language", "rules", "exceptions", "private", "package", "pure", "prefix", "code"}
     assert set(declared) <= keys | {"owners", "imports", "modules", "restricted", "packages"}
     assert all(re.fullmatch(r"R\d\d", rid) for rid in declared["rules"])
 

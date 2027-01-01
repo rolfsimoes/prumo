@@ -1,15 +1,15 @@
 """The warm pytest server of tests/helpers.py gives the same result as a cold pytest run."""
 
 import os
+import pathlib
 import signal
-import subprocess
 import sys
 import time
 
 import pytest
 
 from tests import helpers
-from tests.helpers import run_pytest, serves, write
+from tests.helpers import run_group, run_pytest, serves, write
 
 FLAGS = ["-q", "-rs", "-p", "no:cacheprovider"]
 
@@ -22,15 +22,8 @@ def env_of(**extra):
 
 def cold(args, env, cwd):
     """The plain run: a new python process."""
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", *args],
-        check=False,
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    return done.returncode, done.stdout + done.stderr
+    code, out, err = run_group([sys.executable, "-m", "pytest", *args], cwd=cwd, env=env)
+    return code, out + err
 
 
 def sample(tmp_path, name, text):
@@ -119,15 +112,23 @@ def test_a_dead_server_falls_back_and_the_next_run_is_warm_again(tmp_path):
 
 
 def test_an_interrupted_job_leaves_no_answer_for_the_next_one(tmp_path):
-    body = "import time\n\n\ndef test_a():\n    time.sleep(1.5)\n    open('late', 'w').close()\n"
+    # The job says when it runs, and goes on only when the file go appears; no fixed time.
+    body = (
+        "import os\nimport time\n\n\ndef test_a():\n"
+        "    open('started', 'w').write(str(os.getpid()))\n"
+        "    for _ in range(600):\n        if os.path.exists('go'):\n            break\n"
+        "        time.sleep(0.05)\n    open('late', 'w').close()\n"
+    )
     slow = sample(tmp_path, "test_slow.py", body)
     bad = sample(tmp_path, "test_bad.py", "def test_a():\n    assert False\n")
 
     def stop(*_):
-        raise KeyboardInterrupt
+        if (tmp_path / "started").exists():
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            raise KeyboardInterrupt
 
     before = signal.signal(signal.SIGALRM, stop)
-    signal.setitimer(signal.ITIMER_REAL, 0.3)
+    signal.setitimer(signal.ITIMER_REAL, 0.1, 0.1)
     try:
         with pytest.raises(KeyboardInterrupt):
             run_pytest([*FLAGS, slow], env_of(), tmp_path)
@@ -135,8 +136,25 @@ def test_an_interrupted_job_leaves_no_answer_for_the_next_one(tmp_path):
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)
     assert run_pytest([*FLAGS, bad], env_of(), tmp_path)[0] == 1
-    time.sleep(2)
+    # The job is gone, so it cannot go on: no fixed wait decides it.
+    job = int((tmp_path / "started").read_text())
+    assert gone_within(job, 30), f"the interrupted job {job} still runs"
+    (tmp_path / "go").touch()
     assert not (tmp_path / "late").exists(), "the interrupted job went on"
+
+
+def gone_within(pid, seconds):
+    """True when the process ends (or is a zombie) within `seconds`."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            state = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+        if state == "Z":
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def test_pythonpath_falls_back_to_a_plain_run(tmp_path):

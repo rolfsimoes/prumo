@@ -86,14 +86,27 @@ def finding(lines, title, output):
 # --- python --------------------------------------------------------------------------------------
 
 
-def python_lines():
+def ruff_command():
+    """How to run ruff: the module of this Python, else the ruff on PATH, else None.
+
+    A prumo installed in its own environment (pipx) has no ruff module; the builder's ruff is
+    then a command, as the lint tools of the other languages are.
+    """
     try:
         importlib.import_module("ruff")
     except ImportError as error:
-        return [f"{RULE}: ruff is required and cannot be imported: {error}"]
+        found = shutil.which("ruff")
+        return ([found], None) if found else (None, error)
+    return [sys.executable, "-m", "ruff"], None
+
+
+def python_lines():
+    command, error = ruff_command()
+    if command is None:
+        return [f"{RULE}: ruff is required and cannot be imported or found on PATH: {error}"]
     lines = []
     for arguments in (["check", "."], ["format", "--check", "."]):
-        code, output = run([sys.executable, "-m", "ruff", *arguments])
+        code, output = run([*command, *arguments])
         if code != 0:
             finding(lines, f"ruff {' '.join(arguments)}: failed", output)
     return lines

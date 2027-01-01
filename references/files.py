@@ -1,4 +1,4 @@
-# prumo R01 R02 R03 R06 R07 R08 R10 R15 R16 R18 R19 R20: the repo top, declaration and files.
+# prumo R01 R02 R03 R06 R07 R08 R09 R10 R15 R16 R18 R19 R20: the repo top, declaration and files.
 """The facts every prumo check shares: the repo top, its declaration and its file list.
 
 ROOT is the repo top: PRUMO_ROOT, or the folder above this file. The declaration is .prumo.toml at
@@ -20,6 +20,8 @@ DECLARATION = ".prumo.toml"
 PYPROJECT = "pyproject.toml"
 # The language of a repo whose declaration is missing, cannot be read or names no language.
 DEFAULT_LANGUAGE = "python"
+# The agent files; the names are built from parts, so this file does not hold them.
+AGENT_FILES = ("AGENTS" + ".md", "CLAUDE" + ".md", "llms" + ".txt")
 SKIPPED_FOLDERS = {
     ".git",
     "__pycache__",
@@ -59,6 +61,18 @@ def declaration_or_empty():
         return {}
 
 
+def private_files():
+    """The paths in the declaration's `private`: files the public copy leaves out.
+
+    Besides these, the public copy leaves out the agent files and .prumo/. Entries that are not
+    text are left out; the runner reports them as a declaration fault.
+    """
+    value = declaration_or_empty().get("private", [])
+    if not isinstance(value, list):
+        return []
+    return [path for path in value if isinstance(path, str)]
+
+
 def language():
     """The language that the declaration names; DEFAULT_LANGUAGE when there is none."""
     value = declaration_or_empty().get("language")
@@ -83,8 +97,8 @@ def python_version(text=None):
 def _git(*args):
     """The output of a git command run in ROOT, as bytes; None when git fails."""
     try:
-        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False, timeout=8)
-    except (OSError, subprocess.SubprocessError):
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False)
+    except OSError:
         return None
     return done.stdout if done.returncode == 0 else None
 

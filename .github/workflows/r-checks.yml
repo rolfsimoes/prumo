@@ -9,7 +9,42 @@ permissions:
   contents: read
 
 jobs:
+  # The workflow always starts, so the check always reports: "skipped" when the pull request changes
+  # only paths that never need the R tests. A failed read of the changed files runs them.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      r: ${{ steps.decide.outputs.r }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Decide if the R tests are needed
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          # The old path of a renamed file counts too; a name with a line end becomes a path that runs
+          # the tests. The API lists at most 3000 files: a longer pull request runs them.
+          query='.[] | (.filename, (.previous_filename // empty)) | if test("\n") then "line/end" else . end'
+          if [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq "$query"); then
+            echo "r=$(printf '%s\n' "$files" | bash .github/scripts/needs-r-checks.sh)" >>"$GITHUB_OUTPUT"
+          else
+            echo "r=true" >>"$GITHUB_OUTPUT"
+          fi
+
   r-checks:
+    needs: changes
+    if: needs.changes.outputs.r != 'false'
     runs-on: ubuntu-latest
     steps:
       - name: Check out

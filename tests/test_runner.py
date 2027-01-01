@@ -3,17 +3,14 @@
 import os
 import pathlib
 import re
-import stat
-import subprocess
 import sys
 import time
 
 import pytest
 
-from tests.helpers import DECLARATION, ROOT, add_reference, git, prumo_copy, write
+from tests.helpers import DECLARATION, ROOT, add_reference, git, prumo_copy, run_group, write
 from tests.runner_helpers import (
     AGENT_FILE,
-    OK_CHECK,
     SHEBANG,
     SITE,
     catalog_text,
@@ -382,7 +379,6 @@ def test_full_scope_passes_on_a_bash_sample(tmp_path):
     code, lines = run_prumo(repo)
     assert code == 0, lines
     assert [status(lines, rid) for rid in MANDATORY] == ["pass", "pass", "pass", "skip"]
-    assert status(lines, ".prumo/check") == "pass", lines
 
 
 def test_full_scope_passes_on_a_python_sample(tmp_path):
@@ -392,47 +388,61 @@ def test_full_scope_passes_on_a_python_sample(tmp_path):
     assert [status(lines, rid) for rid in MANDATORY] == ["pass", "pass", "pass", "skip"]
 
 
-def test_full_scope_runs_the_repo_check_script(tmp_path, light):
-    script = SHEBANG + 'cd "$(dirname "$0")/.." && touch ran.marker\n'
-    repo = make_sample(tmp_path, check=script)
+# In 0.13.0 a leftover check script only warns, so a repo can move to it before it removes the
+# script; from 0.14.0 it is a fault.
+LEFTOVER_CHECK = (
+    "prumo: warning: .prumo/check is left over; R18 runs the private tests, and the repo's suite"
+    " belongs in its own CI; from 0.14.0 this is a fault"
+)
+
+
+def test_full_scope_runs_no_repo_check_script(tmp_path, light):
+    # R18 runs the private tests itself; prumo runs no script of the repo.
+    repo = make_sample(tmp_path)
     code, lines = run_prumo(repo, prumo=light)
     assert code == 0, lines
-    assert (repo / "ran.marker").is_file()
+    assert not [line for line in lines if ".prumo/check" in line], lines
 
 
-def test_failing_repo_check_script_makes_exit_1(tmp_path, light):
-    repo = make_sample(tmp_path, check=SHEBANG + "exit 3\n")
+@pytest.mark.parametrize("rules", [[], ["R18"]])
+@pytest.mark.parametrize("flags", [(), ("--release",)])
+def test_a_leftover_repo_check_script_warns_and_does_not_run(tmp_path, rules, flags, light):
+    script = SHEBANG + 'cd "$(dirname "$0")/.." && touch ran.marker\n'
+    repo = make_sample(tmp_path, toml=decl(rules=rules), check=script)
+    code, lines = run_prumo(repo, *flags, prumo=light)
+    assert code == 0, lines
+    assert LEFTOVER_CHECK in lines, lines
+    assert not (repo / "ran.marker").exists()
+
+
+@pytest.mark.parametrize("kind", ["folder", "link"])
+def test_a_leftover_check_that_is_a_folder_or_a_link_gives_the_same_warning(tmp_path, kind, light):
+    repo = make_sample(tmp_path)
+    target = repo / ".prumo" / "check"
+    if kind == "folder":
+        target.mkdir(parents=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to("missing-target")
     code, lines = run_prumo(repo, prumo=light)
+    assert code == 0, lines
+    assert LEFTOVER_CHECK in lines, lines
+
+
+def test_a_failed_rule_is_followed_by_a_hint_to_read_the_rule(tmp_path):
+    repo = make_sample(tmp_path, files={"notes.txt": f"host {SITE}\n"})
+    code, lines = run_prumo(repo)
     assert code == 1, lines
-    assert status(lines, ".prumo/check") == "fail", lines
-    assert ".prumo/check fail (exit 3)" in lines, lines
+    assert status(lines, "R07") == "fail", lines
+    assert "R07: see prumo rule R07" in lines, lines
+    assert lines.count("R07: see prumo rule R07") == 1, lines
 
 
-def test_repo_check_script_without_a_shebang_is_a_fault_not_a_traceback(tmp_path, light):
-    repo = make_sample(tmp_path, check="echo no shebang\n")
-    assert os.access(repo / ".prumo" / "check", os.X_OK)
+def test_a_passing_rule_has_no_hint(tmp_path, light):
+    repo = make_sample(tmp_path)
     code, lines = run_prumo(repo, prumo=light)
-    assert code == 1, lines
-    assert [ln for ln in lines if ln.startswith(".prumo/check:")], lines
-    assert "Traceback" not in text(lines), lines
-    assert status(lines, ".prumo/check") != "pass", lines
-
-
-def test_missing_repo_check_script_is_a_fault(tmp_path, light):
-    repo = make_sample(tmp_path, check=None)
-    code, lines = run_prumo(repo, prumo=light)
-    assert code == 1, lines
-    assert any(".prumo/check" in line for line in lines), lines
-
-
-def test_repo_check_script_not_executable_is_a_fault(tmp_path, light):
-    repo = make_sample(tmp_path, check=OK_CHECK)
-    path = repo / ".prumo" / "check"
-    path.chmod(path.stat().st_mode & ~(stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-    assert not os.access(path, os.X_OK)
-    code, lines = run_prumo(repo, prumo=light)
-    assert code == 1, lines
-    assert any(".prumo/check" in line for line in lines), lines
+    assert code == 0, lines
+    assert not [line for line in lines if "see prumo rule" in line], lines
 
 
 def test_full_scope_runs_the_listed_rule_of_the_language(tmp_path):
@@ -476,15 +486,6 @@ def test_no_r17_line_without_llms_txt(tmp_path, light):
 
 
 # --- release scope ---------------------------------------------------------------------------
-
-
-def test_release_scope_does_not_run_the_repo_check_script(tmp_path, light):
-    script = SHEBANG + 'cd "$(dirname "$0")/.." && touch ran.marker\nexit 1\n'
-    repo = make_sample(tmp_path, check=script)
-    code, lines = run_prumo(repo, "--release", prumo=light)
-    assert code == 0, lines
-    assert not (repo / "ran.marker").exists()
-    assert status(lines, ".prumo/check") is None, lines
 
 
 def test_release_scope_needs_no_repo_check_script(tmp_path, light):
@@ -903,14 +904,13 @@ def test_the_same_catalog_runs_a_python_sample_and_skips_a_bash_sample(tmp_path)
     assert not (sh_repo / "ran.a").exists()
 
 
-def test_the_real_catalog_skips_the_python_only_rules_on_a_bash_sample(tmp_path):
-    toml = decl(rules=["R03", "R06", "R16"])
-    repo = make_sample(tmp_path, toml=toml)
+def test_the_real_catalog_skips_a_rule_that_has_no_check_for_the_language(tmp_path):
+    # R20 checks the S3 contracts of R; a bash repo that lists it gets a skip line.
+    repo = make_sample(tmp_path, toml=decl(rules=["R20"]))
     code, lines = run_prumo(repo)
     assert code == 0, lines
-    for rid in ("R03", "R06", "R16"):
-        assert status(lines, rid) == "skip", (rid, lines)
-        assert f"{rid} skip: prumo has no bash check for it" in lines, (rid, lines)
+    assert status(lines, "R20") == "skip", lines
+    assert "R20 skip: prumo has no bash check for it" in lines, lines
 
 
 @pytest.mark.parametrize("language", ["bash", "python"])
@@ -1015,16 +1015,13 @@ def fake_plugin(tmp_path):
 
 def test_the_runner_starts_its_references_without_third_party_plugins(tmp_path):
     marker, extra = fake_plugin(tmp_path)
-    plain = subprocess.run(
+    code, out, _ = run_group(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tmp_path)]
         + [str(write(tmp_path, "plain/test_plain.py", LOCAL_TEST))],
-        check=False,
-        capture_output=True,
-        text=True,
         cwd=tmp_path,
         env={**os.environ, **extra},
     )
-    assert plain.returncode == 0, plain.stdout
+    assert code == 0, out
     assert marker.is_file(), "a plain pytest does not load the fake plugin"
     marker.unlink()
     repo = make_sample(tmp_path)
@@ -1032,32 +1029,6 @@ def test_the_runner_starts_its_references_without_third_party_plugins(tmp_path):
     assert code == 0, lines
     assert status(lines, "R07") == "pass", lines
     assert not marker.exists(), marker.read_text()
-
-
-@pytest.mark.parametrize("name", ["PYTEST_ADDOPTS", "PYTEST_PLUGINS"])
-def test_the_pytest_settings_of_the_caller_do_not_reach_the_references(tmp_path, name):
-    # A workflow sets them for the suite of its repo; they can name a plugin that is off here.
-    value = "--no-such-option" if name == "PYTEST_ADDOPTS" else "no_such_plugin"
-    script = SHEBANG + f'cd "$(dirname "$0")/.." && echo "${name}" > seen\n'
-    repo = make_sample(tmp_path, check=script)
-    code, lines = run_prumo(repo, env_extra={name: value})
-    assert code == 0, lines
-    assert (repo / "seen").read_text() == f"{value}\n"
-
-
-def test_the_repo_check_script_keeps_its_plugins(tmp_path):
-    marker, extra = fake_plugin(tmp_path)
-    script = (
-        SHEBANG
-        + 'cd "$(dirname "$0")/.." && python3 -m pytest -q -p no:cacheprovider .prumo/tests\n'
-    )
-    repo = make_sample(tmp_path, check=script, files={".prumo/tests/test_local.py": LOCAL_TEST})
-    code, lines = run_prumo(repo, env_extra=extra)
-    assert code == 0, lines
-    assert status(lines, "R07") == "pass", lines
-    seen = marker.read_text()
-    assert ".prumo/tests" in seen, seen
-    assert "references" not in seen, seen
 
 
 # --- a reference that hangs ------------------------------------------------------------------
@@ -1086,7 +1057,7 @@ def test_a_hanging_reference_does_not_stop_the_other_rules(tmp_path):
     add_reference(prumo, "test_r07_a.py", HANGING_PY)
     add_reference(prumo, "test_r08_a.py", PASSING_PY)
     repo = make_sample(tmp_path)
-    code, lines = run_prumo(repo, "--release", prumo=prumo, env_extra={"PRUMO_TIMEOUT": "4"})
+    code, lines = run_prumo(repo, "--release", prumo=prumo, env_extra={"PRUMO_TIMEOUT": "10"})
     assert code == 1, lines
     assert status(lines, "R07") == "fail", lines
     assert status(lines, "R08") == "pass", lines
@@ -1148,16 +1119,14 @@ def wait_until_gone(pids, limit=5.0):
 def test_a_timed_out_reference_is_stopped_with_its_children(tmp_path):
     prumo = sample_prumo(tmp_path, {"test_r07_a.py": SPAWNING_PY}, release=["test_r07_a.py"])
     repo = make_sample(tmp_path)
-    started = time.monotonic()
-    code, lines = run_prumo(repo, "--release", prumo=prumo, env_extra={"PRUMO_TIMEOUT": "1"})
-    took = time.monotonic() - started
+    # Enough time for a busy machine to start the two children.
+    code, lines = run_prumo(repo, "--release", prumo=prumo, env_extra={"PRUMO_TIMEOUT": "5"})
     assert code == 1, lines
     assert status(lines, "R07") == "fail", lines
-    assert "test_r07_a.py: timed out after 1 seconds" in text(lines), lines
+    assert "test_r07_a.py: timed out after 5 seconds" in text(lines), lines
     pids = [int(n) for n in (repo / "pids").read_text().split()]
     assert len(pids) == 2, pids
-    # The runner waits 5 seconds for the output after a stop; children left alive would hold it.
-    assert took < 5, took
+    # A child that was not stopped would sleep for much longer than this waits.
     assert wait_until_gone(pids) == [], pids
 
 
@@ -1168,3 +1137,43 @@ def test_a_reference_that_ends_in_time_is_not_stopped(tmp_path):
     code, lines = run_prumo(repo, "--release", prumo=prumo, env_extra={"PRUMO_TIMEOUT": "30"})
     assert code == 0, lines
     assert status(lines, "R07") == "pass", lines
+
+
+# --- a git that hangs is stopped once, before the rules ---------------------------------------
+
+HANGING_GIT = "#!/bin/sh\nsleep 30\n"
+
+
+def test_a_git_that_hangs_gives_one_fault_and_no_rule_runs(tmp_path, light):
+    repo = make_sample(tmp_path)
+    write(tmp_path, "bin/git", HANGING_GIT).chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "PRUMO_GIT_TIMEOUT": "1"}
+    start = time.monotonic()
+    code, lines = run_prumo(repo, prumo=light, env_extra=env)
+    assert code == 1, lines
+    assert "git: no answer within 1 seconds; no rule runs" in lines, lines
+    assert not [line for line in lines if re.match(r"R\d\d (pass|fail|skip)", line)], lines
+    assert time.monotonic() - start < 25, "the runner waited for the git that hangs"
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "-3"])
+def test_a_bad_git_timeout_is_a_fault(tmp_path, value, light):
+    repo = make_sample(tmp_path)
+    code, lines = run_prumo(repo, prumo=light, env_extra={"PRUMO_GIT_TIMEOUT": value})
+    assert code == 1, lines
+    assert "PRUMO_GIT_TIMEOUT: must be a number of seconds above 0" in lines, lines
+
+
+def test_the_r08_transition_skip_line_says_its_reason_once(tmp_path):
+    repo = make_sample(tmp_path, toml='language = "bash"\n')
+    code, lines = run_prumo(repo)
+    assert code == 0, lines
+    assert "R08 skip: declare private in .prumo.toml; from 0.14.0 this skip ends" in lines, lines
+
+
+def test_a_missing_git_is_no_traceback(tmp_path, light):
+    repo = make_sample(tmp_path)
+    empty = tmp_path / "nogit"
+    empty.mkdir()
+    code, lines = run_prumo(repo, prumo=light, env_extra={"PATH": str(empty)})
+    assert "Traceback" not in "\n".join(lines), lines

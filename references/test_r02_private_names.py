@@ -120,8 +120,36 @@ def r_faults():
     return faults
 
 
+def js_faults():
+    """The private names (a leading underscore) that a JavaScript module imports from another."""
+    table = arch.js_table(RULE)
+    modules = arch.js_modules(table)
+    exports = {name: arch.js_exports(rel) for name, rel in modules.items()}
+    faults = []
+    for name, rel in sorted(modules.items()):
+        for _, spec, imported in arch.js_imported_names(rel):
+            target = arch.js_resolve(rel, spec, modules)
+            if (
+                target
+                and target != name
+                and imported.startswith("_")
+                and imported in exports[target]
+            ):
+                faults.append(f"{RULE}: {name} imports private {target}.{imported}")
+        for _, spec, used in arch.js_namespace_uses(rel):
+            target = arch.js_resolve(rel, spec, modules)
+            if target and target != name and used.startswith("_"):
+                faults.append(f"{RULE}: {name} uses private {target}.{used}")
+    return sorted(set(faults))
+
+
 @arch.clean_faults
 def test_no_private_name_crosses_a_module():
+    if language() == "javascript":
+        faults = js_faults()
+        if faults:
+            pytest.fail("\n".join(faults), pytrace=False)
+        return
     if language() in ("bash", "r"):
         faults = shell_faults() if language() == "bash" else r_faults()
         if faults:

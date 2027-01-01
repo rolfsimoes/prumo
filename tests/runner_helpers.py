@@ -7,7 +7,6 @@ import pathlib
 import re
 import shutil
 import stat
-import subprocess
 import tempfile
 import tomllib
 
@@ -17,6 +16,7 @@ from tests.helpers import (
     git,
     prumo_copy,
     run_check_in_err,
+    run_ok,
     version,
     write,
 )
@@ -47,18 +47,20 @@ def decl(language="bash", rules=None, exceptions=None, extra=""):
         lines.append("rules = [" + ", ".join(f'"{rid}"' for rid in rules) + "]")
     if extra:
         lines.append(extra)
+    if "private" not in extra:
+        lines.append("private = []")
     if exceptions:
         lines.append("[exceptions]")
         lines += [f'{rid} = "{why}"' for rid, why in exceptions.items()]
     return "\n".join(lines) + "\n"
 
 
-def make_sample(tmp_path, language="bash", toml=None, files=None, check=OK_CHECK, name="sample"):
+def make_sample(tmp_path, language="bash", toml=None, files=None, check=None, name="sample"):
     """A sample repo in a git work tree, files committed.
 
     `files` maps a path to text; a value None removes a default file. `check` is the text of an
-    executable `.prumo/check` (None leaves it out). A path in `files` ending in "*x" is not used:
-    use make_executable to change a mode after the call.
+    executable leftover `.prumo/check` (None, the default, leaves it out). A path in `files`
+    ending in "*x" is not used: use make_executable to change a mode after the call.
     """
     repo = tmp_path / name
     repo.mkdir()
@@ -202,15 +204,11 @@ def light_prumo():
     return prumo_copy(base, rules_toml=light_catalog_text())
 
 
-# What the public mirror drops: the agent files at any depth, the top `.prumo/` folder, the flow
-# workflows and the Dependabot file.
+# What the public copy drops: the agent files at any depth, the top `.prumo/` folder and the
+# `private` list of prumo's own declaration.
 MIRROR_AGENT_FILES = ("AGENTS.md", "CLAUDE.md", "llms.txt")
-MIRROR_DROPPED_FILES = (
-    ".github/workflows/sync-fork.yml",
-    ".github/workflows/upstream-pr.yml",
-    ".github/workflows/mirror.yml",
-    ".github/workflows/prumo.yml",
-    ".github/dependabot.yml",
+MIRROR_DROPPED_FILES = tuple(
+    tomllib.loads((ROOT / ".prumo.toml").read_text(encoding="utf-8")).get("private", [])
 )
 
 
@@ -227,16 +225,14 @@ def mirror_like(tmp_path, name="mirror"):
     It takes the files git lists in the prumo tree (tracked or new, not ignored) and leaves out
     what the mirror drops (see mirror_drops). It is committed.
     """
-    listing = subprocess.run(
+    listing = run_ok(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
         cwd=ROOT,
-        check=True,
-        capture_output=True,
-    ).stdout
+        text=False,
+    )
     tree = tmp_path / name
     tree.mkdir()
-    for raw in listing.split(b"\0"):
-        rel = os.fsdecode(raw)
+    for rel in map(os.fsdecode, listing.split(b"\0")):
         if not rel or mirror_drops(rel) or not (ROOT / rel).is_file():
             continue
         target = tree / rel

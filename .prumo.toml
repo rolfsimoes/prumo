@@ -2,8 +2,17 @@ package = "prumo"
 pure = ["contextlib", "fnmatch", "os", "pathlib", "re", "sys", "tomllib", "urllib.parse"]
 language = "python"
 rules = ["R01", "R02", "R03", "R06", "R16", "R18", "R19"]
+private = [
+    ".github/workflows/prumo.yml",
+    ".github/workflows/mirror.yml",
+    ".github/workflows/sync-fork.yml",
+    ".github/workflows/bot-flow-deliver.yml",
+    ".github/dependabot.yml",
+]
 
 [owners]
+"importlib.metadata" = "__main__"
+"shutil" = "__main__"
 "signal" = "__main__"
 "subprocess" = "__main__"
 
