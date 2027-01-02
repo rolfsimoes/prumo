@@ -39,7 +39,7 @@ R08 = "The docs name the agent files to describe a rule."
 
 ```bash
 prumo check ../my-app
-prumo check ../my-app --release --tag v0.13.0
+prumo check ../my-app --release --tag v0.13.1
 prumo rule R08
 ```
 
@@ -133,8 +133,8 @@ Each language also needs these:
 
 - python: Ruff line length 100. The package's own ruff checks its code. A `test` extra in `[project.optional-dependencies]` with pytest and ruff, because the CI or the developer installs `.[test]` before R18 runs `pytest` on the private tests.
 - bash: bash, git and shellcheck. R03 reads `source` lines, and R06 reads the commands of each file under `code`. The `.shellcheckrc` at the top must not turn on optional checks such as `enable=all`, or R10 fails. R18 runs each `.prumo/tests/test_*.sh` with `bash`.
-- javascript: Node 20 or newer and npm. R18 runs `node --test` on each private test file (`test_*.js`, `.mjs` or `.cjs`). It installs no package: the CI step or the developer runs `npm ci`. Add `eslint` and `prettier` as dev dependencies, with a `package-lock.json` at the top. If the repo's `.mjs` files use node globals, such as `process`, give them in the `globals` of the ESLint config.
-- r: R 4.1 or newer and git. R18 runs `Rscript` on each private `.prumo/tests/test_*.R`. It installs no package: the CI step or the developer does that. R10 loads the package with `pkgload::load_all()`, so it need not be installed, then runs `lintr::lint_package()` with the repo's `.lintr`. A package with C code is compiled in `src/`: ignore `*.o`, `*.so` and `*.dll` there. `.Rbuildignore` at the top leaves out `.prumo` and the agent files; its patterns must not name the agent files, because R08 reads it. The checks run with `Rscript` from the repo top, outside `R CMD check`, which runs only the top-level `tests/*.R` files in an archive with no `.git`.
+- javascript: Node 20 or newer and npm. R18 runs `node --test` on each private test file (`test_*.js`, `.mjs` or `.cjs`). Before the checks, the action runs `npm ci --ignore-scripts` in the repo folder, so R10 finds eslint and prettier in `node_modules/.bin`; on a developer's machine, run `npm ci` first. Add `eslint` and `prettier` as dev dependencies, with a `package-lock.json` at the top. If the repo's `.mjs` files use node globals, such as `process`, give them in the `globals` of the ESLint config.
+- r: R 4.1 or newer and git. R18 runs `Rscript` on each private `.prumo/tests/test_*.R`. Before the checks, the action installs the dependencies of the package with lintr and pkgload; on a developer's machine, install them first. R10 loads the package with `pkgload::load_all()`, so it need not be installed, then runs `lintr::lint_package()` with the repo's `.lintr`. A package with C code is compiled in `src/`: ignore `*.o`, `*.so` and `*.dll` there. `.Rbuildignore` at the top leaves out `.prumo` and the agent files; its patterns must not name the agent files, because R08 reads it. The checks run with `Rscript` from the repo top, outside `R CMD check`, which runs only the top-level `tests/*.R` files in an archive with no `.git`.
 
 R16 and the R18 check of `llms.txt` run for every language. R16 reads the version file of the language, as R15 does, and the version must be MAJOR.MINOR.PATCH. R18 needs a link in `llms.txt` for every code file: the `.py` files of the import packages, the files under `code` (bash), the module files (JavaScript) or the `R/*.R` files.
 

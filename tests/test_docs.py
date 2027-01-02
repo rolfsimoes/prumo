@@ -385,6 +385,12 @@ def quad(*parts):
     return ".".join(parts)
 
 
+def test_adopt_doc_says_the_action_runs_npm_ci_for_javascript():
+    text = collapse(adopt_text())
+    assert "the action runs `npm ci --ignore-scripts`" in text
+    assert "It installs no package: the CI step or the developer runs `npm ci`" not in text
+
+
 def test_adopt_doc_language_line_names_javascript_and_r():
     text = collapse(adopt_text())
     assert "`python`, `bash`, `javascript` or `r`" in text

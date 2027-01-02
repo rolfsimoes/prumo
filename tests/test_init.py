@@ -163,7 +163,9 @@ def test_a_file_instead_of_a_folder_is_a_usage_error(tmp_path):
 def test_outside_a_clone_with_no_templates_it_stops_with_2(tmp_path):
     repo = python_repo(tmp_path)
     before = tree(repo)
-    code, out, err = run_init(repo, prumo=prumo_copy(tmp_path))
+    # An empty cache and no mirror, so a prumo tree cached on this machine is not found.
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PRUMO_MIRROR": (tmp_path / "x").as_uri()}
+    code, out, err = run_init(repo, prumo=prumo_copy(tmp_path), env_extra=env)
     assert code == 2, (out, err)
     assert err.startswith("prumo:")
     assert tree(repo) == before

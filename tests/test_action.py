@@ -104,6 +104,28 @@ def test_node_is_set_up_only_for_javascript():
     assert "javascript" in condition(found[0])
 
 
+def npm_steps():
+    return [s for s in steps() if "npm ci" in s.get("run", "")]
+
+
+def test_npm_packages_are_installed_only_for_javascript():
+    # R10 runs eslint and prettier from node_modules/.bin, so the action installs them.
+    found = npm_steps()
+    assert len(found) == 1, "one step runs npm ci"
+    step = found[0]
+    assert re.search(r"==\s*'javascript'", condition(step)), condition(step)
+    assert "--ignore-scripts" in step["run"]
+    index = steps().index(step)
+    node = steps().index(uses_steps("actions/setup-node")[0])
+    check = next(i for i, s in enumerate(steps()) if "python3 -m prumo check" in s.get("run", ""))
+    assert node < index < check
+
+
+def test_the_npm_step_honors_dir():
+    step = npm_steps()[0]
+    assert "inputs.dir" in str(step.get("working-directory", ""))
+
+
 def test_r_is_set_up_only_for_r_with_lintr_and_pkgload():
     for name in ("r-lib/actions/setup-r@", "r-lib/actions/setup-r-dependencies@"):
         found = uses_steps(name)

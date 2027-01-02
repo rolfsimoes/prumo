@@ -10,7 +10,7 @@ An agent writes code fast. prumo writes the shape of your code in one file, `.pr
 
 ## Start
 
-prumo needs Python 3.11 or newer. Install it once per machine, from the public repo: `pipx install "git+https://github.com/rolfsimoes/prumo@v0.13.0"`, or `python3 -m pip install --user "git+https://github.com/rolfsimoes/prumo@v0.13.0"`. Use pipx on a system with an externally managed Python (Debian 12, Ubuntu 24.04, Homebrew). The command is `prumo`. It lands in the user's bin folder (`~/.local/bin` on Linux), which must be on `PATH`. pytest comes with the package. For a Python repo, ruff (R10) comes from your environment: the module of the same Python, or the `ruff` command on `PATH`. With pipx, R18 runs the private tests in the environment of pipx, so private tests that import the dependencies of the repo need them there (for example `pipx inject prumo-bot <package>`), or run in CI where the dependencies are installed.
+prumo needs Python 3.11 or newer. Install it once per machine, from the public repo: `pipx install "git+https://github.com/rolfsimoes/prumo@v0.13.1"`, or `python3 -m pip install --user "git+https://github.com/rolfsimoes/prumo@v0.13.1"`. Use pipx on a system with an externally managed Python (Debian 12, Ubuntu 24.04, Homebrew). The command is `prumo`. It lands in the user's bin folder (`~/.local/bin` on Linux), which must be on `PATH`. pytest comes with the package. For a Python repo, ruff (R10) comes from your environment: the module of the same Python, or the `ruff` command on `PATH`. With pipx, R18 runs the private tests in the environment of pipx, so private tests that import the dependencies of the repo need them there (for example `pipx inject prumo-bot <package>`), or run in CI where the dependencies are installed.
 
 ```bash
 python3 -m prumo init ../my-app
@@ -52,7 +52,7 @@ jobs:
   prumo:
     runs-on: ubuntu-latest
     steps:
-      - uses: rolfsimoes/prumo/check@v0.13.0
+      - uses: rolfsimoes/prumo/check@v0.13.1
         with:
           base-sha: ${{ github.event.pull_request.base.sha }}
 ```

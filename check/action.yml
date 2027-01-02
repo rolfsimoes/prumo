@@ -55,6 +55,11 @@ runs:
       with:
         node-version: lts/*
         package-manager-cache: false
+    - name: Install the npm packages for the JavaScript lint tools
+      if: ${{ steps.language.outputs.language == 'javascript' }}
+      shell: bash
+      working-directory: ${{ inputs.dir == '' && github.workspace || inputs.dir }}
+      run: npm ci --ignore-scripts
     - name: Set up R
       if: ${{ steps.language.outputs.language == 'r' }}
       uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
